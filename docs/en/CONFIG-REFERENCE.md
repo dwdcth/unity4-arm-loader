@@ -36,6 +36,7 @@ ints, floats, comma lists.
 |---|---|---|
 | `disable_components` | *(empty)* | comma list of component type names disabled on every active camera on every gameplay level (the image-effect kill list) |
 | `keep_effects` | `0` | hard off-switch: never disable anything |
+| `occlusion_culling` | `-1` | `Camera.useOcclusionCulling` tri-state: `-1` never touches the game default; `0` forces the Umbra CPU software occlusion culling OFF on the camera sweep (the #1 UnityMain hotspot on the reference game's battle scene, ~2 ms/frame — open arenas lose the cull walk entirely, dense towns need a real A/B to confirm draw-call growth does not eat the win); `1` forces it ON. Applied through the official `Camera::set_useOcclusionCulling` icall (integer bool in `r1`, same ABI as `Behaviour::set_enabled`); only cameras whose flag actually changes log one line (`[fx] cam "main" useOcclusionCulling -> 0`). Honors `keep_effects` and the fx gate |
 | `all` | `1` | gating applies to every gameplay level (>= 2); `0` = per-level legacy mode |
 | `legacy` | `0` | legacy mode: gate only `legacy_level` |
 | `legacy_level` | `7` | the gated level in legacy mode |
@@ -47,6 +48,7 @@ ints, floats, comma lists.
 | Key | Default | Meaning |
 |---|---|---|
 | `max` | `150` | `ParticleSystem.maxParticles` clamp + rate rescale + one-shot backlog clear; `0` disables the pass |
+| `skip_prewarm` | `0` | skip Shuriken particle-system prewarming (`StartAndFastForward`). Located by pattern with zero hardcoded offsets: the unique `.rodata` string `"Precision issue while prewarming particle system"` → its position-independent GOTOFF literal pair → the nearest wide-register prologue (`push {r4..r11,lr}; vpush {d8..d12}`) → exactly one `bl` call site in the whole `.text`; any link that does not match disables the hook (other Unity 4.x builds no-op safely). Armed by default but a **pure pass-through**: every call is timed and calls slower than 10 ms automatically print their descriptor fields (`dt` / `lengthInSec` / `looping` / `prewarm`), so one baseline run pinpoints which systems burn the load. With `1`, systems flagged `prewarm == 1` get the descriptor byte cleared and the original called with `dt = 0.0f` — disassembly-verified, that path never enters the emit loop, still initializes `*(ps+0x220)+0xe0` / `+300` and returns `1`; the byte is restored before returning. A descriptor sanity gate (finite positive `lengthInSec`, 0/1 flag bytes) fails CLOSED (bypasses untouched) on mismatched builds. The reference game's lvl26 load window spends 95.2% CPU prewarming |
 
 ## [timing]
 
@@ -55,6 +57,12 @@ ints, floats, comma lists.
 | `target_fps` | `60` | `Application.targetFrameRate` reapplied on level entry |
 | `fixed_dt` | `0` | `Time.fixedDeltaTime` reapplied continuously (0 = leave the engine's 0.02; 0.04 halves the fixed-step cadence) |
 | `async_load` | `1` | flip sync `Application.LoadLevel` onto the async worker path (IL-audit the call sites first!) |
+
+## [audio]
+
+| Key | Default | Meaning |
+|---|---|---|
+| `sample_rate` | `0` | `AudioSettings.outputSampleRate` (applied through the official `get_/set_outputSampleRate` icalls, reasserted on the level-entry sweep). `0` = keep the engine default; a value in `8000..48000` lowers FMOD's mixing rate — `22050` / `24000` roughly halves DSP mixing cost on small handheld speakers. Guarded by `get() != set()`: an already-matching engine is never reset (FMOD is not disturbed unnecessarily) |
 
 ## [perf]
 
@@ -70,7 +78,7 @@ ints, floats, comma lists.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `save_dir` | *(empty)* | writable-path isolation: when set, every writable location the game derives (JNI `getFilesDir` / `getExternalFilesDir` / `getCacheDir` / `getStorageDir`, `ANativeActivity.internalDataPath/externalDataPath`, absolute `/data/data/<pkg>/...` style prefixes) is redirected into this directory (auto `mkdir -p` at startup), keeping the game directory (and its read-only SquashFS mount) 100% read-only. Overridable via `U4_SAVE_DIR` (short alias) or `U4_PATHS_SAVE_DIR`. **Empty = bit-for-bit historical behavior** (writes stay inside the game dir) |
+| `save_dir` | *(empty)* | writable-path isolation: when set, every writable location the game derives (JNI `getFilesDir` / `getExternalFilesDir` / `getCacheDir` / `getStorageDir`, `ANativeActivity.internalDataPath/externalDataPath`, absolute `/data/data/<pkg>/...` style prefixes) is redirected into this directory (auto `mkdir -p` at startup), keeping the game directory (and its read-only SquashFS mount) 100% read-only. Also auto-wires `MESA_SHADER_CACHE_DIR = <save_dir>/shader_cache` (Mesa reads it exactly once at GLES2 context creation — this init runs before `SDL_Init`, so the timing is right; a user-set variable always wins and with no `save_dir` the variable is left completely untouched, preserving historical behavior), so shader compiles survive reboots on read-only mounts. Overridable via `U4_SAVE_DIR` (short alias) or `U4_PATHS_SAVE_DIR`. **Empty = bit-for-bit historical behavior** (writes stay inside the game dir) |
 | `save_rel` | *(empty)* | optional: the game's own relative save folder name (e.g. `SaveData`). When set, relative writes under `./<save_rel>/...` move into `save_dir` too; matched only as a **complete path segment** (`SaveData2` does not match) |
 
 ## [input]
@@ -119,6 +127,10 @@ Diagnostics:
 - `U4_LVLTIME=1` (+ `U4_LVLFRAME=<ms>`, `U4_THRSAMP=<ms>`) — scene-load
   brackets + thread CPU sampler.
 - `U4_PARTICLE_TRACE=1` — particle icall summaries.
+- `[prewarm-guard]` slow-call log — nothing to enable: the prewarm hook
+  is armed by default and any `StartAndFastForward` call slower than
+  10 ms prints automatically (`ps` / `dt` / `lengthInSec` / `looping` /
+  `prewarm`), with a `calls/skipped/slow` summary at exit.
 - `U4_MB_LIST=1` / `U4_MB_OFF=A,B` — MonoBehaviour census / bulk
   disable.
 - `U4_PARTICLE_LIST=1` / `U4_PARTICLE_SCALE=f` — particle listing /

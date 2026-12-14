@@ -32,6 +32,7 @@
 |---|---|---|
 | `disable_components` | *(空)* | 逗号分隔的组件类型名列表，在每个游戏关卡的所有活跃相机上禁用这些组件（后处理特效黑名单） |
 | `keep_effects` | `0` | 硬总开关：设为 `1` 时绝不禁用任何特效组件 |
+| `occlusion_culling` | `-1` | `Camera.useOcclusionCulling` 三态：`-1` 不改动游戏默认；`0` 在相机清扫时强制关闭 Umbra CPU 软件遮挡剔除（参考游戏战斗场景 UnityMain 的第一大 CPU 热点，~2 ms/帧；开阔场地关闭后剔除遍历成本直接消失，密集城镇需实测确认 draw call 上升是否吃掉收益）；`1` 强制开启。经官方 icall `Camera::set_useOcclusionCulling`（整数布尔走 `r1`，与 `Behaviour::set_enabled` 同一 ABI）应用，仅对标志位实际变化的相机记录一行日志（`[fx] cam "main" useOcclusionCulling -> 0`）。受 `keep_effects` 与 fx 门控约束 |
 | `all` | `1` | 对所有游戏关卡（`>= 2`）启用门控；`0` = 传统单关卡模式 |
 | `legacy` | `0` | 传统模式：仅对 `legacy_level` 执行门控 |
 | `legacy_level` | `7` | 传统模式下受门控的关卡编号 |
@@ -43,6 +44,7 @@
 | 键名 | 默认值 | 说明 |
 |---|---|---|
 | `max` | `150` | `ParticleSystem.maxParticles` 上限钳制 + 发射速率等比缩放 + 一次性清理存量积压；`0` 表示禁用该通道 |
+| `skip_prewarm` | `0` | 跳过 Shuriken 粒子系统预热（`StartAndFastForward`）。零硬编码偏移模式定位：唯一 `.rodata` 字符串 `"Precision issue while prewarming particle system"` → 位置无关 GOTOFF 字面量对 → 最近宽寄存器序言（`push {r4..r11,lr}; vpush {d8..d12}`）→ 全 `.text` 恰好一处 `bl` 调用点；任一环节不匹配即自动禁用（其它 Unity 4.x 构建安全空转）。默认挂钩但**纯透传**：每次调用计时，超过 10 ms 的调用自动打印描述符字段（`dt` / `lengthInSec` / `looping` / `prewarm`），基线跑一次即可定位加载期烧时间的系统。`1` 时对 `prewarm == 1` 的系统临时清零描述符预热字节并以 `dt = 0.0f` 调用原函数——反汇编验证该路径完全不进发射循环、照常初始化 `*(ps+0x220)+0xe0` / `+300` 并返回 `1`，字节在返回前恢复；描述符健全性校验（有限正 `lengthInSec`、标志字节为 0/1）不通过时旁路不改（对不匹配构建失效关闭）。参考游戏 lvl26 加载窗口 95.2% CPU 在预热里 |
 
 ## [timing]
 
@@ -51,6 +53,12 @@
 | `target_fps` | `60` | 每次进入关卡时重新应用的 `Application.targetFrameRate` |
 | `fixed_dt` | `0` | 持续重新应用的 `Time.fixedDeltaTime`（`0` = 保留引擎默认的 `0.02`；`0.04` 可将固定步长频率减半） |
 | `async_load` | `1` | 将同步 `Application.LoadLevel` 切换至异步工作线程路径（启用前请先对调用点做 IL 审计！） |
+
+## [audio]
+
+| 键名 | 默认值 | 说明 |
+|---|---|---|
+| `sample_rate` | `0` | `AudioSettings.outputSampleRate`（经官方 icall `get_/set_outputSampleRate` 应用，每次进入关卡的清扫点重申）。`0` = 保留引擎默认；`8000..48000` 范围内的值降低 FMOD 混音采样率——`22050` / `24000` 在小掌机扬声器上可省约一半 DSP 混音开销。带 `get() != set()` 守卫：引擎实际值已一致时绝不重复设置（避免无谓地重置 FMOD） |
 
 ## [perf]
 
@@ -66,7 +74,7 @@
 
 | 键名 | 默认值 | 说明 |
 |---|---|---|
-| `save_dir` | （空） | 可写目录隔离：配置后游戏的可写路径（JNI `getFilesDir` / `getExternalFilesDir` / `getCacheDir` / `getStorageDir`、`ANativeActivity.internalDataPath/externalDataPath`、`/data/data/<pkg>/...` 等绝对前缀）全部重定向到该目录（启动时自动 `mkdir -p`），游戏目录即可保持 100% 只读。环境变量 `U4_SAVE_DIR`（简短别名）与 `U4_PATHS_SAVE_DIR` 均可覆盖。**留空 = 逐字节保持历史行为**（写入门留在游戏目录内） |
+| `save_dir` | （空） | 可写目录隔离：配置后游戏的可写路径（JNI `getFilesDir` / `getExternalFilesDir` / `getCacheDir` / `getStorageDir`、`ANativeActivity.internalDataPath/externalDataPath`、`/data/data/<pkg>/...` 等绝对前缀）全部重定向到该目录（启动时自动 `mkdir -p`），游戏目录即可保持 100% 只读。同时自动接线 `MESA_SHADER_CACHE_DIR = <save_dir>/shader_cache`（Mesa 在 GLES2 上下文创建时读取一次——本初始化早于 `SDL_Init`，时机正确；用户已设置该变量时永远尊重用户值，未配置 `save_dir` 时完全不动它，保持逐字节历史行为），只读挂载上着色器编译结果得以跨重启保留。环境变量 `U4_SAVE_DIR`（简短别名）与 `U4_PATHS_SAVE_DIR` 均可覆盖。**留空 = 逐字节保持历史行为**（写入门留在游戏目录内） |
 | `save_rel` | （空） | 可选：游戏自身使用的相对存档目录名（如 `SaveData`）。配置后 `./<save_rel>/...` 相对写入也移入 `save_dir`；仅当该名字作为**完整路径段**出现时匹配（`SaveData2` 不会误命中） |
 
 ## [input]
@@ -109,6 +117,7 @@ GL 协商（`egl_shim`）：
 - `U4_PERFLOG=1` / `U4_VERBOSE_LOG=1` — 5 秒 FPS 统计窗口 / ALOG 转储。
 - `U4_LVLTIME=1`（+ `U4_LVLFRAME=<ms>`、`U4_THRSAMP=<ms>`） — 场景加载耗时分段 + 线程 CPU 采样器。
 - `U4_PARTICLE_TRACE=1` — 粒子 icall 调用汇总。
+- `[prewarm-guard]` 慢调用日志 — 无需开启：prewarm 钩子默认挂钩，任何超过 10 ms 的 `StartAndFastForward` 调用自动打印（`ps` / `dt` / `lengthInSec` / `looping` / `prewarm`），退出时汇总 `calls/skipped/slow`。
 - `U4_MB_LIST=1` / `U4_MB_OFF=A,B` — `MonoBehaviour` 普查列表 / 批量禁用。
 - `U4_PARTICLE_LIST=1` / `U4_PARTICLE_SCALE=f` — 粒子系统清单 / 仅缩放发射速率。
 
