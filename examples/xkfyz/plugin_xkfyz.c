@@ -387,7 +387,8 @@ static void cam_controller_probe(void **out, int *kind) {
   void *cc = u4_real_getcomp(go, u4_mono_strnew(dom, "CameraControl"));
   if (!cc && u4_real_gogettr && u4_get_parent) {
     void *tr = u4_real_gogettr(go);
-    void *pg = tr ? u4_real_intgo(u4_get_parent(tr)) : NULL;
+    void *par = tr ? u4_get_parent(tr) : NULL;
+    void *pg = par ? u4_real_intgo(par) : NULL;
     if (pg) cc = u4_real_getcomp(pg, u4_mono_strnew(dom, "CameraControl"));
   }
   if (!cc && u4_real_gofind) {
@@ -400,6 +401,49 @@ static void cam_controller_probe(void **out, int *kind) {
   }
 }
 
+/* A freshly hooked OrbitCam: log its initial bounds once, then widen
+ * any locked (Min==Max) Distance/Tilt pair. Town prefabs ship
+ * Distance pinned to a single value — OrbitCam.LateUpdate clamps
+ * every step straight back to it, so Up/Down would visibly never move
+ * until Min/Max themselves are widened around the current value
+ * (CheckCollisions still runs natively, so wall clipping stays
+ * guarded). Generous scene bounds are left untouched. */
+static void orbit_cam_on_hook(void *oc, void *cam) {
+  float rot = u4_mono_get_float(oc, "Rotation", 0.0f);
+  float rmn = u4_mono_get_float(oc, "MinRotation", -180.0f);
+  float rmx = u4_mono_get_float(oc, "MaxRotation", 180.0f);
+  float dist = u4_mono_get_float(oc, "Distance", 10.0f);
+  float dmn = u4_mono_get_float(oc, "MinDistance", 0.0f);
+  float dmx = u4_mono_get_float(oc, "MaxDistance", 0.0f);
+  float tilt = u4_mono_get_float(oc, "Tilt", 45.0f);
+  float tmn = u4_mono_get_float(oc, "MinTilt", 0.0f);
+  float tmx = u4_mono_get_float(oc, "MaxTilt", 0.0f);
+  fprintf(stderr,
+          "[CAM] OrbitCam hooked (cam=%p rot=%.1f[%.1f..%.1f] "
+          "dist=%.1f[%.1f..%.1f] tilt=%.1f[%.1f..%.1f])\n",
+          cam, (double)rot, (double)rmn, (double)rmx, (double)dist,
+          (double)dmn, (double)dmx, (double)tilt, (double)tmn, (double)tmx);
+  float dlo, dhi, tlo, thi;
+  int dw = u4_cam_unlock_bounds(dist, dmn, dmx, 1.5f, 0.5f, 2.0f, 3.5f,
+                                20.0f, &dlo, &dhi);
+  int tw = u4_cam_unlock_bounds(tilt, tmn, tmx, 5.0f, 0.5f, 1.5f, 15.0f,
+                                70.0f, &tlo, &thi);
+  if (dw) {
+    u4_mono_set_float(oc, "MinDistance", dlo);
+    u4_mono_set_float(oc, "MaxDistance", dhi);
+  }
+  if (tw) {
+    u4_mono_set_float(oc, "MinTilt", tlo);
+    u4_mono_set_float(oc, "MaxTilt", thi);
+  }
+  if (dw || tw)
+    fprintf(stderr,
+            "[CAM] OrbitCam bounds unlocked: dist=[%.1f..%.1f] "
+            "tilt=[%.1f..%.1f]\n",
+            (double)(dw ? dlo : dmn), (double)(dw ? dhi : dmx),
+            (double)(tw ? tlo : tmn), (double)(tw ? thi : tmx));
+}
+
 static int on_dpad_camera(int hat_x, int hat_y, float dt) {
   cam_cfg_load();
   if (!cam_cfg.on)
@@ -407,19 +451,27 @@ static int on_dpad_camera(int hat_x, int hat_y, float dt) {
   if (!u4_main_camera || !u4_real_intgo || !u4_effect_enabled ||
       !u4_real_getcomp || !u4_mono_domget || !u4_mono_strnew)
     return 0;
-  void *cam = u4_main_camera();
-  void *go = cam ? u4_real_intgo(cam) : NULL;
-  if (!go) return 0;
   static void *cached_cam, *controller;
   static int cached_kind, age;
+  void *cam = u4_main_camera();
+  void *go = cam ? u4_real_intgo(cam) : NULL;
+  if (!go) {
+    /* no Camera.main (scene transition): drop every cached pointer so a
+     * reloaded scene can never inherit a stale controller */
+    cached_cam = NULL;
+    controller = NULL;
+    cached_kind = 0;
+    return 0;
+  }
   if (cam != cached_cam || ++age > 60) {
     void *found = NULL;
     int kind = 0;
     cam_controller_probe(&found, &kind);
     if (found != controller || kind != cached_kind) {
-      if (found)
-        fprintf(stderr, "[CAM] %s hooked (cam=%p)\n",
-                kind == 1 ? "OrbitCam" : "CameraControl", cam);
+      if (found && kind == 1)
+        orbit_cam_on_hook(found, cam);
+      else if (found)
+        fprintf(stderr, "[CAM] CameraControl hooked (cam=%p)\n", cam);
       controller = found;
       cached_kind = kind;
     }

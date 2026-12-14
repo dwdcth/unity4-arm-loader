@@ -87,10 +87,10 @@
 | `touchscreen` | `1` | 实体触屏支持（evdev 多点触控 `ABS_MT_POSITION_X/Y` + `BTN_TOUCH`，或单点 `ABS_X/Y` + `BTN_TOUCH`）。手指按下期间触屏以最高优先级接管统一触控通道（同时驱动 `Input` icall 与 `nativeInjectEvent` MotionEvent）；手柄光标 / A 键冻结并在抬手后干净恢复。无触屏设备自动空转（零开销） |
 | `touch_swap_xy` | `0` | 触屏坐标轴交换（横屏安装的竖屏面板） |
 | `touch_invert_x` / `touch_invert_y` | `0` / `0` | 触屏 X / Y 轴反向 |
-| `dpad_camera` | `1` | 3D 场景十字键相机控制：城镇/大世界直接驱动 `OrbitCam` 的 `Rotation`/`Distance`/`Tilt` 公共字段（其 LateUpdate 原生应用阻尼/钳制/穿墙检测）；战斗场景启用游戏 `CameraControl` 自带的 `enableKeyRotate`/`enableMouseWheelZoom` 并注入 KeyCode Q/E + Mouse ScrollWheel。相机接管期间左摇杆行走、右摇杆控光标、十字键控相机；2D/UI 场景（无 3D 相机控制器）自动回退为普通十字键行为。`0` 完全禁用 |
-| `dpad_camera_speed` | `90` | 十字键左右旋转 yaw 的速度（度/秒，钳制 10..360） |
-| `dpad_camera_vertical` | `zoom` | 十字键上/下的功能：`zoom` = 拉近拉远（`OrbitCam.Distance` / 战斗滚轮缩放）；`tilt` = 俯仰（`OrbitCam.Tilt`，速度为 yaw 的一半；战斗场景无俯仰，仍为缩放） |
-| `dpad_camera_zoom_speed` | `12` | 缩放速度（`OrbitCam.Distance` 世界单位/秒，钳制 1..60） |
+| `dpad_camera` | `1` | 3D 场景十字键相机控制（运行时通用机制）：插件每帧探测当前 `Camera.main` 上是否有 3D 相机控制器接管十字键；接管期间左摇杆独占行走、右摇杆控光标、十字键控相机，2D/UI 场景（无 3D 控制器）自动回退普通十字键行为。具体驱动方式由游戏插件决定——`examples/xkfyz` 在城镇/大世界直接写游戏 `OrbitCam` 的 `Rotation`/`Distance`/`Tilt` 公共字段（其 LateUpdate 原生应用阻尼/钳制/穿墙检测），并对锁死的缩放/俯仰区间（`Min==Max` 的城镇预制体）按当前值一次性解锁加宽；战斗场景启用游戏 `CameraControl` 自带的 `enableKeyRotate`/`enableMouseWheelZoom` 并注入 KeyCode Q/E + Mouse ScrollWheel。`0` 完全禁用 |
+| `dpad_camera_speed` | `90` | 十字键左右旋转 yaw 的速度（度/秒，钳制 10..360）；写入哪个字段由插件决定（`examples/xkfyz` 为 `OrbitCam.Rotation`，360° 全周限位连续环绕无暗墙） |
+| `dpad_camera_vertical` | `zoom` | 十字键上/下的功能：`zoom` = 拉近拉远；`tilt` = 俯仰（速度为 yaw 的一半）。`examples/xkfyz` 中城镇分别写 `OrbitCam.Distance` / `OrbitCam.Tilt`，战斗场景无俯仰、仍为滚轮缩放 |
+| `dpad_camera_zoom_speed` | `12` | 缩放速度（世界单位/秒，钳制 1..60；`examples/xkfyz` 为 `OrbitCam.Distance` 步长） |
 
 ## [mono]
 

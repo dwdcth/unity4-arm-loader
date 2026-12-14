@@ -39,6 +39,20 @@ int main(void) {
   check("orbit clamp: 60 + 5 stays inside",
         u4_cam_orbit_step(60.0f, 5.0f, 30.0f, 90.0f, 1), 65.0f);
 
+  /* 2b. full-circle limits [-180,180] wrap continuously (no wall) */
+  check("orbit wrap360 lim: 179 + 5 -> -176",
+        u4_cam_orbit_step(179.0f, 5.0f, -180.0f, 180.0f, 1), -176.0f);
+  check("orbit wrap360 lim: -179 - 5 -> 176",
+        u4_cam_orbit_step(-179.0f, -5.0f, -180.0f, 180.0f, 1), 176.0f);
+  check("orbit wrap360 lim: -180 - 5 -> 175",
+        u4_cam_orbit_step(-180.0f, -5.0f, -180.0f, 180.0f, 1), 175.0f);
+  check("orbit wrap360 lim: 0 + 360 -> 0",
+        u4_cam_orbit_step(0.0f, 360.0f, -180.0f, 180.0f, 1), 0.0f);
+  check("orbit wrap360 lim: [0,360] span also wraps",
+        u4_cam_orbit_step(359.0f, 2.0f, 0.0f, 360.0f, 1), 1.0f);
+  check("orbit full span no-wrap flag still clamps",
+        u4_cam_orbit_step(179.0f, 5.0f, -180.0f, 180.0f, 0), 180.0f);
+
   /* 3. zoom/tilt clamp with the controller's own bounds */
   check("clamp_step: 38 + 5 clamps to 40",
         u4_cam_clamp_step(38.0f, 5.0f, 4.0f, 40.0f, 0, 0), 40.0f);
@@ -54,6 +68,34 @@ int main(void) {
         u4_cam_clamp_step(6.0f, -5.0f, 40.0f, 4.0f, 4.0f, 40.0f), 4.0f);
   check("clamp_step fb: equal bounds use fallback",
         u4_cam_clamp_step(20.0f, -3.0f, 7.0f, 7.0f, 10.0f, 80.0f), 17.0f);
+
+  /* 4b. bounds unlock: locked prefabs widen around cur, generous ones stay */
+  float mn, mx;
+  check("unlock: generous span kept (returns 0)",
+        u4_cam_unlock_bounds(12.0f, 4.0f, 40.0f, 1.5f, 0.5f, 2.0f, 3.5f,
+                             20.0f, &mn, &mx) == 0, 1);
+  check("unlock: near-span [7.9,8.1] still locked",
+        u4_cam_unlock_bounds(8.0f, 7.9f, 8.1f, 1.5f, 0.5f, 2.0f, 3.5f,
+                             20.0f, &mn, &mx) == 1 && mn == 4.0f && mx == 16.0f, 1);
+  check("unlock: pinned dist [8,8] -> [4,16]",
+        u4_cam_unlock_bounds(8.0f, 8.0f, 8.0f, 1.5f, 0.5f, 2.0f, 3.5f,
+                             20.0f, &mn, &mx) == 1 && mn == 4.0f && mx == 16.0f, 1);
+  check("unlock: pinned tilt [45,45] -> [22.5,67.5]",
+        u4_cam_unlock_bounds(45.0f, 45.0f, 45.0f, 5.0f, 0.5f, 1.5f, 15.0f,
+                             70.0f, &mn, &mx) == 1 && mn == 22.5f && mx == 67.5f, 1);
+  check("unlock: wide tilt span kept",
+        u4_cam_unlock_bounds(45.0f, 20.0f, 60.0f, 5.0f, 0.5f, 1.5f, 15.0f,
+                             70.0f, &mn, &mx) == 0, 1);
+  check("unlock: abs clamp caps the widened top",
+        u4_cam_unlock_bounds(19.0f, 19.0f, 19.0f, 1.5f, 0.5f, 2.0f, 3.5f,
+                             20.0f, &mn, &mx) == 1 && mn == 9.5f && mx == 20.0f, 1);
+  check("unlock: cur outside abs range pulled inside",
+        u4_cam_unlock_bounds(2.0f, 2.0f, 2.0f, 1.5f, 0.5f, 2.0f, 3.5f,
+                             20.0f, &mn, &mx) == 1 && mn >= 3.5f && mn <= 2.0f * 2.0f &&
+                                       mx >= 3.5f, 1);
+  check("unlock: inverted bounds treated as locked",
+        u4_cam_unlock_bounds(8.0f, 40.0f, 4.0f, 1.5f, 0.5f, 2.0f, 3.5f,
+                             20.0f, &mn, &mx) == 1 && mn == 4.0f && mx == 16.0f, 1);
 
   /* 5. dpad-camera ownership: the hat leaves the cursor mix entirely;
     * left stick still reaches it in non-walk scenes, walk mode keeps the

@@ -306,7 +306,7 @@ static void u4_dpad_camera_poll(void) {
       if (fscanf(df, "%d %d %d", &hx, &hy, &n) == 3 && n > 0) {
         inj_hx = hx < 0 ? -1 : (hx > 0 ? 1 : 0);
         inj_hy = hy < 0 ? -1 : (hy > 0 ? 1 : 0);
-        inj_frames = n;
+        inj_frames = n - 1; /* this frame already counts as the first */
         inj_active = 1;
         fprintf(stderr, "[CAM] u4_dpad inject %d,%d x%d\n", inj_hx, inj_hy, n);
       }
@@ -1748,20 +1748,26 @@ void *u4_mono_field_of(void *obj, const char *name) {
   if (!u4_mono_obj_class || !u4_mono_class_field) return NULL;
   void *klass = u4_mono_obj_class(obj);
   if (!klass) return NULL;
-  static struct { int used; void *klass; const char *name; void *field; } cache[16];
-  for (int i = 0; i < 16; i++)
-    if (cache[i].used && cache[i].klass == klass && cache[i].name == name)
-      return cache[i].field;
+  /* match by string, not by literal pointer: equal names from different
+   * literals (or stack-built buffers) must share one cache slot */
+  static struct { int used; void *klass; char name[48]; void *field; } cache[24];
+  int cacheable = strlen(name) < sizeof cache[0].name;
+  if (cacheable)
+    for (int i = 0; i < 24; i++)
+      if (cache[i].used && cache[i].klass == klass &&
+          strcmp(cache[i].name, name) == 0)
+        return cache[i].field;
   void *f = u4_mono_class_field(klass, name);
-  for (int i = 0; i < 16; i++) {
-    if (!cache[i].used) {
-      cache[i].used = 1;
-      cache[i].klass = klass;
-      cache[i].name = name;
-      cache[i].field = f;
-      break;
+  if (cacheable)
+    for (int i = 0; i < 24; i++) {
+      if (!cache[i].used) {
+        cache[i].used = 1;
+        cache[i].klass = klass;
+        strcpy(cache[i].name, name);
+        cache[i].field = f;
+        break;
+      }
     }
-  }
   return f;
 }
 
