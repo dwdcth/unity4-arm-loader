@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "so_util.h"
+#include "cpuinfo_shim.h"
 
 /* bionic __sFILE em 32-bit = 84 bytes; 3 entradas (stdin/stdout/stderr). */
 #define BIONIC_FILE_SZ 84
@@ -43,6 +44,15 @@ static FILE *map_file(void *f) {
    arquivo, sem pesar o I/O dos demais. */
 static FILE *g_save_fp;
 void *b_fopen(const char *path, const char *mode) {
+  /* NEON-blind engine probes (fopen + strstr("neon") over the first
+   * 512 bytes) read a synthetic 32-bit view of /proc/cpuinfo. */
+  if (path && strcmp(path, "/proc/cpuinfo") == 0 && u4_cpuinfo_active()) {
+    FILE *cf = u4_cpuinfo_fopen(mode);
+    if (cf) {
+      if (getenv("U4_IOLOG")) fprintf(stderr, "[b_fopen] %s -> synthetic\n", path);
+      return cf;
+    }
+  }
   FILE *fp = fopen(path, mode);
   if (fp && path && strstr(path, "foxsave") && mode && (strchr(mode, 'w') || strchr(mode, 'a')))
     g_save_fp = fp;

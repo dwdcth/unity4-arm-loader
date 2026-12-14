@@ -30,6 +30,7 @@
 #include <zlib.h>
 
 #include "android_shim.h"
+#include "cpuinfo_shim.h"
 #include "so_util.h"
 #include "util.h"
 
@@ -309,6 +310,10 @@ const char *u4_redirect(const char *path, char *buf, size_t bufsz) {
 }
 int u4_open_redirected(const char *path, int flags) {
   char rb[512];
+  if (path && strcmp(path, "/proc/cpuinfo") == 0 && u4_cpuinfo_active()) {
+    int cfd = u4_cpuinfo_open(flags);
+    if (cfd >= 0) return cfd;
+  }
   path = u4_redirect(path, rb, sizeof rb);
   int r = open(path, flags);
   if (path && (strstr(path, ".apk") || strstr(path, "bin/") || strstr(path, "Data") || strstr(path, "obb") || strstr(path, "Managed")))
@@ -345,6 +350,10 @@ int u4_access(const char *path, int mode) {
 }
 static FILE *u4_fopen(const char *path, const char *mode) {
   char rb[512];
+  if (path && strcmp(path, "/proc/cpuinfo") == 0 && u4_cpuinfo_active()) {
+    FILE *cf = u4_cpuinfo_fopen(mode);
+    if (cf) return cf;
+  }
   path = u4_redirect(path, rb, sizeof rb);
   FILE *f = fopen(path, mode);
   if (path && (strstr(path, ".apk") || strstr(path, "bin/") || strstr(path, "Data") || strstr(path, "obb") || strstr(path, "Managed")))
