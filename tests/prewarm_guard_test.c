@@ -134,6 +134,13 @@ static void test_rodata(void) {
   ro[PW_RO_PREWARM] = 1;
   check("rodata: valid descriptor accepted", pw_rodata_ok(ro));
 
+  float half = 0.5f, tiny = 0.0005f;
+  memcpy(ro, &half, 4);
+  check("rodata: sub-second looping duration accepted", pw_rodata_ok(ro));
+  memcpy(ro, &tiny, 4);
+  check("rodata: sub-milli length still rejected", !pw_rodata_ok(ro));
+  memcpy(ro, &len, 4);
+
   float zero = 0.0f, neg = -1.0f, nan_ = 0.0f / 0.0f, big = 99999.0f;
   memcpy(ro, &zero, 4);
   check("rodata: zero length rejected", !pw_rodata_ok(ro));
@@ -166,6 +173,7 @@ static struct {
   void *ps;
   uint32_t dt;
   uint8_t prewarm_seen;
+  float life; /* maxLifetime the mock writes into *out_t */
   int calls, ret;
 } mock;
 
@@ -174,10 +182,8 @@ static int mock_orig(void *ps, void *out_t, uint32_t dt_bits) {
   mock.dt = dt_bits;
   /* ro == ps in these subtests; the NULL-descriptor case passes NULL */
   mock.prewarm_seen = ps ? ((uint8_t *)ps)[PW_RO_PREWARM] : 0xff;
-  if (out_t) {
-    float life = 10.0f;
-    memcpy(out_t, &life, 4);
-  }
+  if (out_t)
+    memcpy(out_t, &mock.life, 4);
   mock.calls++;
   return mock.ret; /* test_wrapper keeps it 1 except the r=0 case */
 }
@@ -191,51 +197,69 @@ static void test_wrapper(void) {
   ro[PW_RO_PREWARM] = 1;
   g_hook.orig = mock_orig;
   mock.ret = 1;
+  mock.life = 10.0f;
   float out_t = 3.0f;
   uint32_t dt = 0x41f00000u; /* 30.0f bits */
-  int skipped = 0;
+  int skipped = 0, zeroed = 0;
   float orig_out_dt = -7.0f;
 
   /* THE fix: exact Play()-prewarm signature (skip, prewarm, dt == 0)
    * -> *out_t zeroed even though the original wrote maxLifetime */
-  int r = pw_invoke(1, ro, &out_t, 0, ro, &skipped, &orig_out_dt);
+  int r = pw_invoke(1, ro, &out_t, 0, ro, &skipped, &orig_out_dt, &zeroed);
   check("wrapper: prewarm dt=0 -> orig sees flag cleared + dt 0",
         r == 1 && mock.calls == 1 && mock.prewarm_seen == 0 &&
             mock.dt == 0 && skipped == 1);
-  check("wrapper: *out_t zeroed to 0.0f", out_t == 0.0f);
+  check("wrapper: *out_t zeroed to 0.0f", out_t == 0.0f && zeroed == 1);
   check("wrapper: telemetry captured orig maxLifetime",
         orig_out_dt == 10.0f);
   check("wrapper: descriptor byte restored after the call",
         ro[PW_RO_PREWARM] == 1);
 
-  /* manual script Simulate(t > 0, true): dt != 0 must pass through
-   * untouched — *out_t keeps whatever the original wrote */
+  /* manual script Simulate(t > 0, true) with a BIG t: 4B zeroes the
+   * handed-back duration on the skip arm too -- the experiment must
+   * kill every >= PW_BIG_AT request, whatever called it */
   out_t = 3.0f;
   skipped = 1;
+  zeroed = 0;
   orig_out_dt = -7.0f;
-  pw_invoke(1, ro, &out_t, dt, ro, &skipped, &orig_out_dt);
-  check("wrapper: dt != 0 passes dt through + keeps *out_t",
-        mock.dt == dt && out_t == 10.0f && skipped == 0 &&
+  pw_invoke(1, ro, &out_t, dt, ro, &skipped, &orig_out_dt, &zeroed);
+  check("wrapper: dt != 0 passes dt through but zeroes big *out_t",
+        mock.dt == dt && skipped == 0 && zeroed == 1 && out_t == 0.0f &&
             orig_out_dt == 10.0f && ro[PW_RO_PREWARM] == 1);
+
+  /* small manual fast-forward (< PW_BIG_AT): passthrough, *out_t kept */
+  mock.life = 2.0f;
+  out_t = 3.0f;
+  skipped = 1;
+  zeroed = 0;
+  pw_invoke(1, ro, &out_t, dt, ro, &skipped, &orig_out_dt, &zeroed);
+  check("wrapper: small dt != 0 request passes with *out_t kept",
+        mock.dt == dt && skipped == 0 && zeroed == 0 && out_t == 2.0f &&
+            orig_out_dt == 2.0f);
+  mock.life = 10.0f;
 
   /* diagnostics-only arm (skip off): nothing cleared, nothing zeroed */
   out_t = 3.0f;
-  pw_invoke(0, ro, &out_t, 0, ro, &skipped, &orig_out_dt);
+  zeroed = 9;
+  pw_invoke(0, ro, &out_t, 0, ro, &skipped, &orig_out_dt, &zeroed);
   check("wrapper: skip off -> flag, dt and *out_t untouched",
         mock.dt == 0 && mock.prewarm_seen == 1 && out_t == 10.0f &&
-            skipped == 0 && orig_out_dt == 10.0f);
+            skipped == 0 && zeroed == 0 && orig_out_dt == 10.0f);
 
-  /* non-prewarm system under skip: passthrough, *out_t preserved */
+  /* non-prewarm system under skip: a big request is still zeroed (4B) */
   ro[PW_RO_PREWARM] = 0;
   out_t = 3.0f;
-  pw_invoke(1, ro, &out_t, 0, ro, &skipped, &orig_out_dt);
-  check("wrapper: non-prewarm passes through with *out_t kept",
-        mock.prewarm_seen == 0 && out_t == 10.0f && skipped == 0);
+  zeroed = 0;
+  pw_invoke(1, ro, &out_t, 0, ro, &skipped, &orig_out_dt, &zeroed);
+  check("wrapper: non-prewarm big request zeroed on skip arm",
+        mock.prewarm_seen == 0 && skipped == 0 && zeroed == 1 &&
+            out_t == 0.0f);
   ro[PW_RO_PREWARM] = 1;
 
-  /* NULL descriptor found: passthrough unchanged */
+  /* NULL descriptor found: passthrough unchanged (bar the 4B zero) */
   out_t = 3.0f;
-  pw_invoke(1, NULL, &out_t, dt, NULL, &skipped, &orig_out_dt);
+  zeroed = 0;
+  pw_invoke(1, NULL, &out_t, dt, NULL, &skipped, &orig_out_dt, &zeroed);
   check("wrapper: NULL descriptor passes through unchanged",
         mock.dt == dt && mock.prewarm_seen == 0xff && skipped == 0);
 
@@ -243,16 +267,20 @@ static void test_wrapper(void) {
    * crash and must not report telemetry that was never read */
   skipped = 1;
   orig_out_dt = -7.0f;
-  pw_invoke(1, ro, NULL, 0, ro, &skipped, &orig_out_dt);
+  zeroed = 9;
+  pw_invoke(1, ro, NULL, 0, ro, &skipped, &orig_out_dt, &zeroed);
   check("wrapper: NULL out_t still skips, no telemetry",
-        skipped == 1 && orig_out_dt == -1.0f && ro[PW_RO_PREWARM] == 1);
+        skipped == 1 && orig_out_dt == -1.0f && zeroed == 0 &&
+            ro[PW_RO_PREWARM] == 1);
   mock.ret = 0;
   out_t = 3.0f;
   skipped = 1;
   orig_out_dt = -7.0f;
-  pw_invoke(1, ro, &out_t, 0, ro, &skipped, &orig_out_dt);
+  zeroed = 9;
+  pw_invoke(1, ro, &out_t, 0, ro, &skipped, &orig_out_dt, &zeroed);
   check("wrapper: orig r=0 keeps *out_t and skips telemetry",
-        out_t == 10.0f && skipped == 1 && orig_out_dt == -1.0f);
+        out_t == 10.0f && skipped == 1 && orig_out_dt == -1.0f &&
+            zeroed == 0);
   mock.ret = 1;
 }
 

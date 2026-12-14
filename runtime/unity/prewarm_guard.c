@@ -45,7 +45,11 @@
  *     0.0f after capturing it for telemetry: Update1 then runs once
  *     with dt=0 (clean state init) and Update2 exits immediately
  *     (accumulatedDt 0 < fixedDeltaTime -- zero iterations). Next
- *     frame Play() starts normal playback.
+ *     frame Play() starts normal playback. On the skip arm ANY
+ *     returned fast-forward >= PW_BIG_AT (5 s) is zeroed as well,
+ *     passthrough calls included, and every such request logs a BIG
+ *     diagnostic line on both arms; the descriptor length floor is
+ *     0.001 s, so sub-second looping systems stay eligible.
  *
  * The descriptor byte is restored before the wrapper returns; only
  * this one call ever reads it mid-flight (UnityMain).
@@ -75,10 +79,18 @@ enum {
   PW_GOT_WINDOW = 0x40,   /* literal-window radius around the pair */
   PW_PRO_BACK = 0x1000,   /* walk-back bound for the prologue */
   PW_SLOW_LOG_MAX = 12,   /* cap diagnostic lines per run */
+  PW_BIG_LOG_MAX = 16,    /* cap BIG (>= PW_BIG_AT) lines per run */
   PW_OUTDT_LOG_AT = 100,  /* ms; log calls whose orig_out_dt exceeds it */
-  PW_RO_LEN_MIN = 1,      /* seconds; sane lengthInSec bounds */
   PW_RO_LEN_MAX = 3600,
 };
+/* seconds; looping Shuriken systems with duration < 1 s are common, so
+ * the sanity floor only has to screen degenerate floats */
+#define PW_RO_LEN_MIN 0.001f
+/* seconds; requests this big get an unconditional BIG diagnostic line
+ * on both arms and, on the skip arm, have *out_t zeroed even when they
+ * pass the original through (catches the monsters the exact-signature
+ * skip can never see: len gate, prewarm == 0, dt != 0) */
+#define PW_BIG_AT 5.0f
 
 /* ---------------- guest layout (verified, see file header) ---------------- */
 
@@ -100,7 +112,7 @@ static int pw_rodata_ok(const uint8_t *ro) {
   uint32_t len_bits;
   memcpy(&len_bits, ro, 4);
   float len = pw_bits_f(len_bits);
-  if (!(len >= (float)PW_RO_LEN_MIN && len <= (float)PW_RO_LEN_MAX))
+  if (!(len >= PW_RO_LEN_MIN && len <= (float)PW_RO_LEN_MAX))
     return 0; /* NaN, <= 0 or absurd */
   if (ro[PW_RO_LOOPING] > 1 || ro[PW_RO_PREWARM] > 1)
     return 0;
@@ -309,10 +321,13 @@ static void pw_close_bl(uintptr_t bl_at) {
 /* ---------------- runtime state / telemetry ---------------- */
 
 static struct {
-  uint32_t calls, skipped, diag;
+  uint32_t calls, skipped, diag, big;
   uint64_t total_us, skipped_us;
-  float out_dt_max, out_dt_sum; /* seconds the original asked to fast-forward */
-  uint32_t out_dt_calls;
+  /* fast-forward seconds that actually reached Simulate's module
+   * loop: the requested value when we passed it through, 0 when the
+   * wrapper zeroed *out_t -- so an A/B shows 270 s vs 0 s */
+  float out_dt_max, out_dt_sum;
+  uint32_t out_dt_calls, out_dt_zeroed;
 } g_st;
 
 static uint64_t pw_now_us(void) {
@@ -331,11 +346,17 @@ static uint64_t pw_now_us(void) {
  * On a skip, the original's *out_t (maxLifetime it computed before
  * its prewarm test) is captured for telemetry and then OVERWRITTEN
  * with 0.0f: Simulate's post-call Update1/Update2 storm sees dt=0,
- * initializes cleanly and iterates zero times. */
+ * initializes cleanly and iterates zero times.
+ * 4B extension: on the skip arm ANY returned request >= PW_BIG_AT
+ * (5 s) is zeroed too, passthrough calls included, so the A/B
+ * measures the load with ALL fast-forward time removed; every such
+ * request leaves a BIG diagnostic line on both arms either way. */
 static int pw_invoke(int skip, void *ps, void *out_t, uint32_t dt_bits,
-                     uint8_t *ro, int *did_skip, float *orig_out_dt) {
+                     uint8_t *ro, int *did_skip, float *orig_out_dt,
+                     int *zeroed) {
   *did_skip = 0;
   *orig_out_dt = -1.0f;
+  *zeroed = 0;
   if (skip && ro && ro[PW_RO_PREWARM] == 1 && dt_bits == 0) {
     ro[PW_RO_PREWARM] = 0; /* visible only to this one call */
     int r = g_hook.orig(ps, out_t, 0);
@@ -344,12 +365,18 @@ static int pw_invoke(int skip, void *ps, void *out_t, uint32_t dt_bits,
     if (r == 1 && out_t) {
       memcpy(orig_out_dt, out_t, 4);
       memset(out_t, 0, 4); /* kill the fast-forward Simulate would run */
+      *zeroed = 1;
     }
     return r;
   }
   int r = g_hook.orig(ps, out_t, dt_bits);
-  if (r == 1 && out_t)
+  if (r == 1 && out_t) {
     memcpy(orig_out_dt, out_t, 4);
+    if (skip && *orig_out_dt >= PW_BIG_AT) {
+      memset(out_t, 0, 4); /* neutralize the big passthroughs too */
+      *zeroed = 1;
+    }
+  }
   return r;
 }
 
@@ -358,20 +385,24 @@ static int pw_hook(void *ps, void *out_t, uint32_t dt_bits) {
   uint8_t *ro = NULL;
   uint32_t len_bits = 0;
   uint8_t looping = 0, prewarm = 0;
+  int ro_ok = 0;
   if (ps) {
     memcpy(&ro, (char *)ps + PW_RODATA_PTR, 4); /* guest-width pointer */
-    if (pw_rodata_ok(ro)) {
+    if ((uintptr_t)ro >= 0x10000) {
+      /* capture the raw fields even when the gate rejects the
+       * descriptor: the BIG line then shows WHY it was rejected */
       memcpy(&len_bits, ro, 4);
       looping = ro[PW_RO_LOOPING];
       prewarm = ro[PW_RO_PREWARM];
-    } else {
-      ro = NULL; /* offsets do not describe a descriptor here */
+      ro_ok = pw_rodata_ok(ro);
     }
   }
-  int did_skip = 0;
+  if (!ro_ok)
+    ro = NULL; /* offsets do not describe a descriptor here */
+  int did_skip = 0, zeroed = 0;
   float orig_out_dt = -1.0f;
   int r = pw_invoke(g_hook.skip, ps, out_t, dt_bits, ro, &did_skip,
-                    &orig_out_dt);
+                    &orig_out_dt, &zeroed);
   uint64_t us = pw_now_us() - t0;
   g_st.calls++;
   g_st.total_us += us;
@@ -379,13 +410,27 @@ static int pw_hook(void *ps, void *out_t, uint32_t dt_bits) {
     g_st.skipped++;
     g_st.skipped_us += us;
   }
-  /* out_dt telemetry on BOTH arms: proves in an A/B log what the
-   * original asked to fast-forward and what the skip removed */
+  /* out_dt telemetry on BOTH arms, counted post-intervention: the
+   * skip arm shows what actually reached Simulate's module loop */
   if (orig_out_dt >= 0.0f) {
+    float eff = zeroed ? 0.0f : orig_out_dt;
     g_st.out_dt_calls++;
-    g_st.out_dt_sum += orig_out_dt;
-    if (orig_out_dt > g_st.out_dt_max)
-      g_st.out_dt_max = orig_out_dt;
+    g_st.out_dt_sum += eff;
+    if (eff > g_st.out_dt_max)
+      g_st.out_dt_max = eff;
+    if (zeroed)
+      g_st.out_dt_zeroed++;
+    /* unconditional: the whole point is to see the requests the
+     * exact-signature skip can never intercept */
+    if (orig_out_dt >= PW_BIG_AT && g_st.big < PW_BIG_LOG_MAX) {
+      g_st.big++;
+      fprintf(stderr,
+              "[prewarm-guard] BIG ps=%p dt=%.3f out_dt=%.2fs ro_ok=%d "
+              "len=%.3f loop=%d pre=%d%s\n",
+              ps, (double)pw_bits_f(dt_bits), (double)orig_out_dt, ro_ok,
+              (double)pw_bits_f(len_bits), looping, prewarm,
+              did_skip ? " SKIPPED" : (zeroed ? " ZEROED" : ""));
+    }
     if (prewarm == 1 && dt_bits == 0 &&
         orig_out_dt > (float)PW_OUTDT_LOG_AT / 1000.0f &&
         g_st.diag < PW_SLOW_LOG_MAX) {
@@ -463,11 +508,12 @@ void u4_prewarm_guard_report(void) {
   if (!g_hook.on || !g_st.calls)
     return;
   fprintf(stderr,
-          "[prewarm-guard] calls=%u skipped=%u diag_logged=%u total_ms=%llu "
-          "skipped_ms=%llu out_dt_calls=%u out_dt_max=%.2fs "
-          "out_dt_sum=%.2fs\n",
-          g_st.calls, g_st.skipped, g_st.diag,
+          "[prewarm-guard] calls=%u skipped=%u diag_logged=%u big=%u "
+          "total_ms=%llu skipped_ms=%llu out_dt_calls=%u zeroed=%u "
+          "out_dt_max=%.2fs out_dt_sum=%.2fs\n",
+          g_st.calls, g_st.skipped, g_st.diag, g_st.big,
           (unsigned long long)(g_st.total_us / 1000),
           (unsigned long long)(g_st.skipped_us / 1000), g_st.out_dt_calls,
-          (double)g_st.out_dt_max, (double)g_st.out_dt_sum);
+          g_st.out_dt_zeroed, (double)g_st.out_dt_max,
+          (double)g_st.out_dt_sum);
 }
