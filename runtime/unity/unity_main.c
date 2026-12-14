@@ -2063,13 +2063,18 @@ int main(int argc, char **argv) {
           (void *)f_init_jni, (void *)f_set_display);
   if (f_native_file) {
     /* the engine opens its data through the apk path handed here;
-     * [game] apk names it (relative to the game dir by default) */
+     * [game] apk names it (relative to the game dir by default). The
+     * engine requires an ABSOLUTE path — a relative one derails its
+     * internal data-path bookkeeping (early exit(1) in libunity). */
     const char *apk = u4_config_str("game", "apk", "game_core.apk");
     char apk_path[1024];
-    if (apk[0] != '/')
-      snprintf(apk_path, sizeof apk_path, "%s/%s", gamedir, apk);
-    else
-      snprintf(apk_path, sizeof apk_path, "%s", apk);
+    snprintf(apk_path, sizeof apk_path, "%s", apk);
+    char *abs = realpath(apk_path, NULL);
+    if (abs) {
+      snprintf(apk_path, sizeof apk_path, "%s", abs);
+      free(abs);
+    }
+    fprintf(stderr, "[game] apk path %s\n", apk_path);
     f_native_file(env, thiz, jni_shim_make_str(apk_path));
   }
   if (f_init_jni) f_init_jni(env, thiz, thiz); /* Context */
