@@ -67,3 +67,29 @@ int u4_pad_key(const U4PadFrame *frame, int keycode) {
   }
 }
 
+int u4_pad_combo_tick(U4PadCombo *c, int select_down, int start_down) {
+  int sel = select_down ? 1 : 0;
+  int sta = start_down ? 1 : 0;
+  int start_edge = sta && !c->start_prev;
+  c->start_prev = sta;
+
+  if (sel) {
+    if (c->select_ticks < 500) c->select_ticks++;
+  } else {
+    c->select_ticks = 0;
+  }
+
+  if (sel && sta) {
+    if (c->both_held_ticks < 500) c->both_held_ticks++;
+    if (c->both_held_ticks >= 35) return U4_COMBO_EXIT;
+  } else {
+    c->both_held_ticks = 0;
+  }
+
+  if (start_edge) {
+    if (c->select_ticks > 10) return U4_COMBO_EXIT;
+    return U4_COMBO_MENU;
+  }
+  return U4_COMBO_NONE;
+}
+

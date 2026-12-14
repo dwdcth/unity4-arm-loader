@@ -33,6 +33,20 @@ void u4_pad_next_frame(U4PadFrame *frame, U4PadState pad);
 int u4_pad_mouse(const U4PadFrame *frame, int button);
 int u4_pad_key(const U4PadFrame *frame, int keycode);
 
+/* SELECT+START combo detector (called once per 8ms evdev sample tick):
+ *   - SELECT held > 10 ticks (~80ms) then START pressed -> U4_COMBO_EXIT
+ *   - SELECT and START both held >= 35 ticks (~280ms), any order -> U4_COMBO_EXIT
+ *   - START pressed alone (or with brief firmware co-report) -> U4_COMBO_MENU */
+enum { U4_COMBO_NONE = 0, U4_COMBO_MENU = 1, U4_COMBO_EXIT = 2 };
+
+typedef struct {
+  int select_ticks;
+  int both_held_ticks;
+  int start_prev;
+} U4PadCombo;
+
+int u4_pad_combo_tick(U4PadCombo *combo, int select_down, int start_down);
+
 /* unity_main's frame pump owns this: 1 = a plugin-detected virtual
  * joystick owns the touch channel (walk mode); the pad then routes the
  * right stick alone to the cursor. gamepad_evdev only reads it. */

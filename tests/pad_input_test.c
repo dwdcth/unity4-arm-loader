@@ -95,6 +95,86 @@ int main(void) {
   u4_pad_next_frame(&f, st(10, 10, 0, 1));
   check("after fast click: IDLE", f.phase[U4_CLICK], U4_IDLE);
 
+  /* 9. SELECT+START exit combo: (a) simultaneous hold >= 35 ticks (~280ms) */
+  {
+    U4PadCombo c;
+    memset(&c, 0, sizeof c);
+    int exited_at = -1;
+    for (int t = 1; t <= 40; ++t) {
+      int act = u4_pad_combo_tick(&c, 1, 1);
+      if (act == U4_COMBO_EXIT && exited_at < 0) exited_at = t;
+    }
+    check("combo (a): simultaneous hold exits at tick 35", exited_at, 35);
+
+    /* releasing either button before tick 35 resets both_held_ticks */
+    memset(&c, 0, sizeof c);
+    int early_exit = 0;
+    for (int t = 0; t < 34; ++t)
+      if (u4_pad_combo_tick(&c, 1, 1) == U4_COMBO_EXIT) early_exit = 1;
+    check("combo (a): 34 ticks does not exit yet", early_exit, 0);
+    u4_pad_combo_tick(&c, 0, 1); /* release SELECT */
+    check("combo (a): release resets both_held_ticks", c.both_held_ticks, 0);
+  }
+
+  /* 10. SELECT+START exit combo: (b) START first, then SELECT >= 35 ticks */
+  {
+    U4PadCombo c;
+    memset(&c, 0, sizeof c);
+    int first = u4_pad_combo_tick(&c, 0, 1);
+    check("combo (b): START-first edge opens menu", first, U4_COMBO_MENU);
+    for (int t = 0; t < 5; ++t)
+      u4_pad_combo_tick(&c, 0, 1);
+    int exited_at = -1;
+    for (int t = 1; t <= 40; ++t) {
+      int act = u4_pad_combo_tick(&c, 1, 1);
+      if (act == U4_COMBO_EXIT && exited_at < 0) exited_at = t;
+    }
+    check("combo (b): START-first then SELECT exits at tick 35", exited_at, 35);
+  }
+
+  /* 11. SELECT+START exit combo: (c) SELECT held >= 80ms then START */
+  {
+    U4PadCombo c;
+    memset(&c, 0, sizeof c);
+    int pre_exit = 0;
+    for (int t = 0; t < 10; ++t)
+      if (u4_pad_combo_tick(&c, 1, 0) != U4_COMBO_NONE) pre_exit = 1;
+    check("combo (c): holding SELECT alone does nothing", pre_exit, 0);
+    int act = u4_pad_combo_tick(&c, 1, 1);
+    check("combo (c): SELECT(>10 ticks)+START exits immediately", act, U4_COMBO_EXIT);
+  }
+
+  /* 12. SELECT+START exit combo: (d) single START / brief firmware co-report */
+  {
+    U4PadCombo c;
+    memset(&c, 0, sizeof c);
+    int menu_hits = 0, exit_hits = 0;
+    for (int t = 0; t < 15; ++t) {
+      int act = u4_pad_combo_tick(&c, 0, 1);
+      if (act == U4_COMBO_MENU) menu_hits++;
+      if (act == U4_COMBO_EXIT) exit_hits++;
+    }
+    u4_pad_combo_tick(&c, 0, 0);
+    check("combo (d): single START opens menu once", menu_hits, 1);
+    check("combo (d): single START never exits", exit_hits, 0);
+
+    /* brief firmware co-report: SELECT + START reported together for 5 ticks */
+    memset(&c, 0, sizeof c);
+    menu_hits = exit_hits = 0;
+    for (int t = 0; t < 5; ++t) {
+      int act = u4_pad_combo_tick(&c, 1, 1);
+      if (act == U4_COMBO_MENU) menu_hits++;
+      if (act == U4_COMBO_EXIT) exit_hits++;
+    }
+    for (int t = 0; t < 20; ++t) {
+      int act = u4_pad_combo_tick(&c, 0, 1);
+      if (act == U4_COMBO_EXIT) exit_hits++;
+    }
+    u4_pad_combo_tick(&c, 0, 0);
+    check("combo (d): brief co-report still opens menu", menu_hits, 1);
+    check("combo (d): brief co-report never exits", exit_hits, 0);
+  }
+
   printf(failures ? "pad_input_test: %d FAILURES\n" : "pad_input_test: all ok\n", failures);
   return failures != 0;
 }

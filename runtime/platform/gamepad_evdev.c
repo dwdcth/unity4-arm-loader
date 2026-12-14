@@ -171,25 +171,20 @@ static void *pad_thread(void *unused) {
       sleep(1);
       continue;
     }
-    /* round-303: START's down-edge means exit OR menu. Exit requires SELECT
-     * already held ~80ms (a deliberate combo); a same-tick SELECT/MODE
-     * co-report (guide-button firmware quirks report bits together with
-     * START) falls through to the menu instead. */
-    static int select_ticks = 0, start_prev = 0, msg_i = -1;
-    int start_now = key_down(keys, BTN_START);
-    int start_edge = start_now && !start_prev;
-    start_prev = start_now;
-    if (key_down(keys, BTN_SELECT)) {
-      if (select_ticks < 500) select_ticks++;
-    } else {
-      select_ticks = 0;
-    }
-    if (start_edge) {
-      if (select_ticks > 10) {
-        fprintf(stderr, "[EVDEV] SELECT(held %dms)+START -> exit\n",
-                select_ticks * 8);
-        _exit(0);
-      }
+    /* SELECT+START exits either when SELECT is held >= ~80ms before START
+     * is pressed, OR when both buttons are held simultaneously >= ~280ms
+     * regardless of press order. A quick single START press (even with a
+     * brief firmware SELECT co-report) opens the menu and never exits. */
+    static U4PadCombo combo = {0};
+    static int msg_i = -1;
+    int act = u4_pad_combo_tick(&combo, key_down(keys, BTN_SELECT),
+                                key_down(keys, BTN_START));
+    if (act == U4_COMBO_EXIT) {
+      fprintf(stderr, "[EVDEV] SELECT+START (sel=%dms both=%dms) -> exit\n",
+              combo.select_ticks * 8, combo.both_held_ticks * 8);
+      fflush(stderr);
+      _exit(0);
+    } else if (act == U4_COMBO_MENU) {
       msg_i = 0; /* Start alone = the menu below */
     }
     /* round-303: Start alone = menu - pop the settings/save panel through
