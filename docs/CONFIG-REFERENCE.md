@@ -44,7 +44,6 @@
 | 键名 | 默认值 | 说明 |
 |---|---|---|
 | `max` | `150` | `ParticleSystem.maxParticles` 上限钳制 + 发射速率等比缩放 + 一次性清理存量积压；`0` 表示禁用该通道 |
-| `skip_prewarm` | `0` | 跳过 Shuriken 粒子系统预热（`StartAndFastForward`）。零硬编码偏移模式定位：唯一 `.rodata` 字符串 `"Precision issue while prewarming particle system"` → 位置无关 GOTOFF 字面量对 → 最近宽寄存器序言（`push {r4..r11,lr}; vpush {d8..d12}`）→ 全 `.text` 恰好一处 `bl` 调用点；任一环节不匹配即自动禁用（其它 Unity 4.x 构建安全空转）。默认挂钩但**纯透传**：每次调用计时，超过 10 ms 的调用自动打印描述符字段（`dt` / `lengthInSec` / `looping` / `prewarm`），基线跑一次即可定位加载期烧时间的系统。`1` 时对 `prewarm == 1` 的系统临时清零描述符预热字节并以 `dt = 0.0f` 调用原函数——反汇编验证该路径完全不进发射循环、照常初始化 `*(ps+0x220)+0xe0` / `+300` 并返回 `1`，字节在返回前恢复；描述符健全性校验（有限正 `lengthInSec`、标志字节为 0/1）不通过时旁路不改（对不匹配构建失效关闭）。参考游戏 lvl26 加载窗口 95.2% CPU 在预热里 |
 
 ## [timing]
 
@@ -117,7 +116,6 @@ GL 协商（`egl_shim`）：
 - `U4_PERFLOG=1` / `U4_VERBOSE_LOG=1` — 5 秒 FPS 统计窗口 / ALOG 转储。
 - `U4_LVLTIME=1`（+ `U4_LVLFRAME=<ms>`、`U4_THRSAMP=<ms>`） — 场景加载耗时分段 + 线程 CPU 采样器。
 - `U4_PARTICLE_TRACE=1` — 粒子 icall 调用汇总。
-- `[prewarm-guard]` 慢调用日志 — 无需开启：prewarm 钩子默认挂钩，任何超过 10 ms 的 `StartAndFastForward` 调用自动打印（`ps` / `dt` / `lengthInSec` / `looping` / `prewarm`），退出时汇总 `calls/skipped/slow`。
 - `U4_MB_LIST=1` / `U4_MB_OFF=A,B` — `MonoBehaviour` 普查列表 / 批量禁用。
 - `U4_PARTICLE_LIST=1` / `U4_PARTICLE_SCALE=f` — 粒子系统清单 / 仅缩放发射速率。
 

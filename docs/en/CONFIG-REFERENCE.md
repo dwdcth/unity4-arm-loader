@@ -48,7 +48,6 @@ ints, floats, comma lists.
 | Key | Default | Meaning |
 |---|---|---|
 | `max` | `150` | `ParticleSystem.maxParticles` clamp + rate rescale + one-shot backlog clear; `0` disables the pass |
-| `skip_prewarm` | `0` | skip Shuriken particle-system prewarming (`StartAndFastForward`). Located by pattern with zero hardcoded offsets: the unique `.rodata` string `"Precision issue while prewarming particle system"` → its position-independent GOTOFF literal pair → the nearest wide-register prologue (`push {r4..r11,lr}; vpush {d8..d12}`) → exactly one `bl` call site in the whole `.text`; any link that does not match disables the hook (other Unity 4.x builds no-op safely). Armed by default but a **pure pass-through**: every call is timed and calls slower than 10 ms automatically print their descriptor fields (`dt` / `lengthInSec` / `looping` / `prewarm`), so one baseline run pinpoints which systems burn the load. With `1`, systems flagged `prewarm == 1` get the descriptor byte cleared and the original called with `dt = 0.0f` — disassembly-verified, that path never enters the emit loop, still initializes `*(ps+0x220)+0xe0` / `+300` and returns `1`; the byte is restored before returning. A descriptor sanity gate (finite positive `lengthInSec`, 0/1 flag bytes) fails CLOSED (bypasses untouched) on mismatched builds. The reference game's lvl26 load window spends 95.2% CPU prewarming |
 
 ## [timing]
 
@@ -127,10 +126,6 @@ Diagnostics:
 - `U4_LVLTIME=1` (+ `U4_LVLFRAME=<ms>`, `U4_THRSAMP=<ms>`) — scene-load
   brackets + thread CPU sampler.
 - `U4_PARTICLE_TRACE=1` — particle icall summaries.
-- `[prewarm-guard]` slow-call log — nothing to enable: the prewarm hook
-  is armed by default and any `StartAndFastForward` call slower than
-  10 ms prints automatically (`ps` / `dt` / `lengthInSec` / `looping` /
-  `prewarm`), with a `calls/skipped/slow` summary at exit.
 - `U4_MB_LIST=1` / `U4_MB_OFF=A,B` — MonoBehaviour census / bulk
   disable.
 - `U4_PARTICLE_LIST=1` / `U4_PARTICLE_SCALE=f` — particle listing /
