@@ -12,13 +12,15 @@
 game plugin (per game, e.g. examples/xkfyz)   ← 所有游戏特定逻辑
         ▲ u4_plugin_t (weak-symbol override)
 runtime/unity    引擎驱动：icall 拦截、虚拟输入、渲染循环、分关卡优化通道
-runtime/platform EGL→SDL2 GLES2、OpenSL/FMOD→SDL2 音频、evdev 手柄、
+runtime/platform EGL→SDL2 GLES2、OpenSL/FMOD→SDL2 音频、evdev 手柄/触屏、
                 伪造 ANativeActivity/NDK surface、GL hooks
 runtime/core     ELF32 ARM 加载器、Bionic↔glibc ABI 桥接层
 runtime/config   game.ini（INI 配置 + U4_* 环境变量覆盖）
 ```
 
 完整原理见 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**（启动流程、基于逐帧冻结手柄状态接管的六个 `UnityEngine.Input` icall、`softfp`/`pthread`/`setjmp` ABI 桥接层，以及配置驱动的优化通道）。
+
+输入与存储同样可配置：实体 evdev 触屏与手柄光标在统一触控通道上共存（坐标轴交换/反转均有开关）；`[paths] save_dir` 可将全部存档与可写路径隔离到游戏目录之外（游戏目录保持 100% 只读）；`[perf] force_neon` 为 AArch64 内核上仅依赖 `/proc/cpuinfo` 的 32 位 NEON 探测提供兼容视图（引擎自身的 NEON 蒙皮路径经 `AT_HWCAP` 分发，不受影响）。全部配置项见 [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md)。
 
 ## 仓库目录结构
 

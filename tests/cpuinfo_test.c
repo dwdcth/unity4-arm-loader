@@ -57,8 +57,9 @@ int main(void) {
   check("output NUL-terminated, sane length",
         n == strlen(out) && n < sizeof out);
 
-  /* 2. the 512-byte engine probe now finds "neon" (the real regression:
-   * libunity greps strstr("neon") over the first 512 bytes) */
+  /* 2. the 512-byte cpuinfo-only probe now finds "neon" (the real
+   * regression: an embedded DSP/codec probe greps strstr("neon") over
+   * the first 512 bytes without consulting AT_HWCAP) */
   char probe[512];
   snprintf(probe, sizeof probe, "%.*s", (int)(n < 511 ? n : 511), out);
   check("engine 512-byte strstr(\"neon\") hits", strstr(probe, "neon") != NULL);

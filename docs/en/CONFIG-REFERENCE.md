@@ -56,6 +56,19 @@ ints, floats, comma lists.
 | `fixed_dt` | `0` | `Time.fixedDeltaTime` reapplied continuously (0 = leave the engine's 0.02; 0.04 halves the fixed-step cadence) |
 | `async_load` | `1` | flip sync `Application.LoadLevel` onto the async worker path (IL-audit the call sites first!) |
 
+## [perf]
+
+| Key | Default | Meaning |
+|---|---|---|
+| `force_neon` | `1` | Serve the game a virtual `/proc/cpuinfo`: `Features` lines are rewritten with the 32-bit token names derived from this process's compat `AT_HWCAP` bits. Fixes NEON probes that rely on `/proc/cpuinfo` **only** (embedded DSP/codec probes grepping `strstr("neon")` over the first 512 bytes, plus Mono/third-party cpuinfo parsers), which mis-detect "no NEON" on AArch64 kernels because the Features line prints the 64-bit token `asimd` instead of `neon` (+1.4–1.6 FPS measured interleaved A/B on level 26). The engine's own skinning/vertex NEON dispatch resolves through `android_getCpuFeatures()` → `getauxval(AT_HWCAP)` and does not read `/proc/cpuinfo` — that path is already active with or without this shim. Armed only when the host really reports NEON (otherwise the real file is served: zero behavior difference); `0` = fully off |
+
+## [paths]
+
+| Key | Default | Meaning |
+|---|---|---|
+| `save_dir` | *(empty)* | writable-path isolation: when set, every writable location the game derives (JNI `getFilesDir` / `getExternalFilesDir` / `getCacheDir` / `getStorageDir`, `ANativeActivity.internalDataPath/externalDataPath`, absolute `/data/data/<pkg>/...` style prefixes) is redirected into this directory (auto `mkdir -p` at startup), keeping the game directory (and its read-only SquashFS mount) 100% read-only. Overridable via `U4_SAVE_DIR` (short alias) or `U4_PATHS_SAVE_DIR`. **Empty = bit-for-bit historical behavior** (writes stay inside the game dir) |
+| `save_rel` | *(empty)* | optional: the game's own relative save folder name (e.g. `SaveData`). When set, relative writes under `./<save_rel>/...` move into `save_dir` too; matched only as a **complete path segment** (`SaveData2` does not match) |
+
 ## [input]
 
 | Key | Default | Meaning |
@@ -64,6 +77,9 @@ ints, floats, comma lists.
 | `walk` | `1` | walk mode: left stick synthesizes the game's virtual joystick drag (plugin-gated), right stick drives the cursor |
 | `joy_x` / `joy_y` | `83` / `73` | virtual joystick center in game input coords (walk mode) |
 | `joy_r` | `40` | virtual joystick drag radius |
+| `touchscreen` | `1` | physical touchscreen support (evdev multi-touch `ABS_MT_POSITION_X/Y` + `BTN_TOUCH`, or single-touch `ABS_X/Y` + `BTN_TOUCH`; MT-B slot/tracking-ID hygiene keeps a second finger off the pointer). While a finger is down the touchscreen owns the unified touch channel at top priority (driving both the `Input` icalls and `nativeInjectEvent` MotionEvents); the pad cursor / A-click freeze and resume cleanly after release. No-op (zero cost) on pad-only devices |
+| `touch_swap_xy` | `0` | touchscreen axis swap (portrait panels mounted landscape) |
+| `touch_invert_x` / `touch_invert_y` | `0` / `0` | touchscreen X / Y axis inversion |
 
 ## [mono]
 

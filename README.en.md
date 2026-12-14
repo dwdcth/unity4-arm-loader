@@ -20,8 +20,8 @@ game plugin (per game, e.g. examples/xkfyz)   ← all game-specific logic
         ▲ u4_plugin_t (weak-symbol override)
 runtime/unity    engine driver: icall capture, virtual input, render
                 loop, per-level optimization passes
-runtime/platform EGL→SDL2 GLES2, OpenSL/FMOD→SDL2 audio, evdev pads,
-                fake ANativeActivity/NDK surface, GL hooks
+runtime/platform EGL→SDL2 GLES2, OpenSL/FMOD→SDL2 audio, evdev pads and
+                touchscreen, fake ANativeActivity/NDK surface, GL hooks
 runtime/core     ELF32 ARM loader, Bionic↔glibc ABI bridges
 runtime/config   game.ini (INI + U4_* env overrides)
 ```
@@ -30,6 +30,15 @@ See **[docs/en/ARCHITECTURE.md](docs/en/ARCHITECTURE.md)** for the full
 story (boot sequence, the six `UnityEngine.Input` icalls we serve from a
 per-frame frozen gamepad state, the softfp/pthread/setjmp ABI bridges,
 and the config-driven optimization passes).
+
+Input and storage are equally configurable: a physical evdev
+touchscreen coexists with the gamepad cursor on the unified touch
+channel (axis swap/invert flags); `[paths] save_dir` isolates every
+writable path away from the game directory (which then stays 100%
+read-only); and `[perf] force_neon` serves `/proc/cpuinfo`-only 32-bit
+NEON probes a compatible view on AArch64 kernels (the engine's own NEON
+skinning path dispatches via `AT_HWCAP` and is unaffected). Every key:
+[docs/en/CONFIG-REFERENCE.md](docs/en/CONFIG-REFERENCE.md).
 
 ## Repository layout
 

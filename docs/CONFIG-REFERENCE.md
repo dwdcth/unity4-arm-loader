@@ -56,7 +56,7 @@
 
 | 键名 | 默认值 | 说明 |
 |---|---|---|
-| `force_neon` | `1` | 为游戏虚拟化 `/proc/cpuinfo`：`Features` 行替换为按本进程 compat `AT_HWCAP` 位推导的 32 位令牌名。修复 Unity 4.x 引擎在 AArch64 内核上 `strstr("neon")` 探测失败、静默回退到标量 VFP 顶点/蒙皮路径的问题。仅当宿主确实报告 NEON 时启用（否则照常提供真实文件，零行为差异）；`0` = 完全关闭 |
+| `force_neon` | `1` | 为游戏虚拟化 `/proc/cpuinfo`：`Features` 行替换为按本进程 compat `AT_HWCAP` 位推导的 32 位令牌名。修复**仅依赖 `/proc/cpuinfo`** 的 NEON 探测（内嵌 DSP/解码器探针对前 512 字节做 `strstr("neon")`，以及 Mono / 第三方 cpuinfo 解析器）在 AArch64 内核上的误判——内核打印 64 位令牌 `asimd` 而非 32 位的 `neon`（lvl26 交错 A/B 实测 +1.4–1.6 FPS）。引擎自身的蒙皮/顶点 NEON 分发经 `android_getCpuFeatures()` → `getauxval(AT_HWCAP)` 解析，与 `/proc/cpuinfo` 无关——该路径无论是否启用本 shim 均已激活。仅当宿主确实报告 NEON 时启用（否则照常提供真实文件，零行为差异）；`0` = 完全关闭 |
 
 ## [paths]
 

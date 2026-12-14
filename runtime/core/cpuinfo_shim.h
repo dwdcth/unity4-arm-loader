@@ -1,12 +1,20 @@
 /*
- * cpuinfo_shim.h -- virtual /proc/cpuinfo for NEON-blind 32-bit engines.
+ * cpuinfo_shim.h -- virtual /proc/cpuinfo for NEON-blind 32-bit code.
  *
- * Unity 4.x Android builds probe NEON by fopen("/proc/cpuinfo") +
- * strstr("neon") (the NDK r8-era cpufeatures recipe). On an AArch64
- * kernel the Features line lists 64-bit token names ("fp asimd ..."),
- * so the 32-bit token "neon" never appears and the engine silently
- * falls back to scalar VFP vertex paths even though the CPU (and the
- * kernel's own compat view for 32-bit processes) fully supports NEON.
+ * Some NEON probes inside the game libraries never touch
+ * android_getCpuFeatures(): they fopen("/proc/cpuinfo") and grep
+ * strstr("neon") over the first 512 bytes (the NDK r8-era cpufeatures
+ * recipe) — embedded DSP/codec probes work this way, and so do
+ * Mono/third-party cpuinfo parsers. On an AArch64 kernel the Features
+ * line lists 64-bit token names ("fp asimd ..."), so the 32-bit token
+ * "neon" never appears and those probes take their no-NEON path even
+ * though the CPU (and the kernel's compat view for 32-bit processes)
+ * fully supports NEON.
+ *
+ * The engine's own skinning/vertex NEON dispatch is NOT at stake: it
+ * resolves through CPUInfo::Initialize -> android_getCpuFeatures() ->
+ * getauxval(AT_HWCAP), which the compat kernel answers correctly —
+ * Unity's NEON skinning path is already active without this shim.
  *
  * When enabled, the loader serves a synthetic cpuinfo whose Features
  * lines carry the token names a 32-bit ARM kernel would print, derived
