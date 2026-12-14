@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "android_shim.h"
@@ -27,6 +28,7 @@
 #include "so_util.h"
 #include "jni_base.h"
 #include "opensles_shim.h"
+#include "u4_config.h"
 #include "util.h"
 
 /* ---- Screen resolution ---- */
@@ -881,6 +883,14 @@ static void process_input(struct android_app *app,
   }
 }
 
+int u4_skip_oncreate(void) {
+  const char *v = getenv("U4_SKIP_ONCREATE");
+  if (v && *v)
+    return !(strcmp(v, "0") == 0 || strcasecmp(v, "false") == 0 ||
+             strcasecmp(v, "no") == 0 || strcasecmp(v, "off") == 0);
+  return u4_config_bool("game", "skip_oncreate", 1);
+}
+
 /* ---- Public API ---- */
 
 struct android_app *android_shim_init(void) {
@@ -941,7 +951,7 @@ struct android_app *android_shim_init(void) {
   g_app.inputPollSource.process = process_input;
 
   // Initialize SDL
-  unity_player_input = getenv("U4_SKIP_ONCREATE") != NULL;
+  unity_player_input = u4_skip_oncreate();
   Uint32 flags = SDL_INIT_VIDEO | SDL_INIT_AUDIO;
   if (!unity_player_input) flags |= SDL_INIT_GAMECONTROLLER;
   if (SDL_Init(flags) < 0) {

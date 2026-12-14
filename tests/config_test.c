@@ -42,6 +42,7 @@ int main(void) {
             "[game]\n"
             "package = com.example.game \n"
             "obb_version=12\n"
+            "skip_oncreate = 1\n"
             "[ fx ]\n"
             "disable_components = A, B,C\n"
             "[timing]\n"
@@ -85,6 +86,10 @@ int main(void) {
 
   /* 4. bool semantics */
   check_long("bool default when key missing", u4_config_bool("fx", "nothing", 1), 1);
+  check_long("bool INI skip_oncreate = 1", u4_config_bool("game", "skip_oncreate", 0), 1);
+  setenv("U4_GAME_SKIP_ONCREATE", "0", 1);
+  check_long("bool env U4_GAME_SKIP_ONCREATE=0", u4_config_bool("game", "skip_oncreate", 1), 0);
+  unsetenv("U4_GAME_SKIP_ONCREATE");
   setenv("U4_FX_ALL", "0", 1);
   check_long("bool 0 -> false", u4_config_bool("fx", "all", 1), 0);
   setenv("U4_FX_ALL", "false", 1);

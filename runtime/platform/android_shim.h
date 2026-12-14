@@ -258,4 +258,10 @@ struct ANativeActivity;
 struct ANativeActivity *android_shim_get_activity(void);
 void android_shim_center_cursor(void);
 
+/* 1 = drive the UnityPlayer JNI lifecycle (skip ANativeActivity_onCreate and
+ * the NativeActivity ALooper/SDL input pump; gamepad_evdev owns input).
+ * Precedence: $U4_SKIP_ONCREATE (bool) -> $U4_GAME_SKIP_ONCREATE / [game]
+ * skip_oncreate -> 1. */
+int u4_skip_oncreate(void);
+
 #endif

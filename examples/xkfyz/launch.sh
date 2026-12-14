@@ -15,13 +15,14 @@ export HOME=${HOME:-/storage}
 export SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-pulseaudio}
 # Drive the UnityPlayer JNI lifecycle directly (bypasses the NativeActivity
 # glue thread); game.ini carries everything else.
-export U4_SKIP_ONCREATE=1
+export U4_SKIP_ONCREATE=${U4_SKIP_ONCREATE:-1}
 
+# Prefer data-aot.sqsh (includes precompiled AOT images) over data.sqsh.
 SQSH=""
-if [ -f "./data.sqsh" ]; then
-  SQSH="./data.sqsh"
-elif [ -f "./data-aot.sqsh" ]; then
+if [ -f "./data-aot.sqsh" ]; then
   SQSH="./data-aot.sqsh"
+elif [ -f "./data.sqsh" ]; then
+  SQSH="./data.sqsh"
 fi
 
 # Exit paths: SELECT+START (hold SELECT >=80ms + START, or hold both >=280ms)
@@ -32,11 +33,13 @@ if [ -n "$SQSH" ] && command -v unshare >/dev/null 2>&1; then
   exec unshare -m --propagation private sh -c '
     set -eu
     mount -t squashfs -o ro,loop "$1" ./assets/bin/Data
+    echo "[sqsh] mounted $1 -> ./assets/bin/Data (ro,loop,private)" >&2
     if [ -f "./maptalk-fast.so" ] && [ -f "./assets/bin/Data/Managed/Assembly-CSharp.dll.so" ]; then
       mount --bind ./maptalk-fast.so ./assets/bin/Data/Managed/Assembly-CSharp.dll.so
+      echo "[sqsh] bind-mounted ./maptalk-fast.so -> Assembly-CSharp.dll.so" >&2
     fi
-    exec ./xkfyz_loader . 2> ./u4exec.txt
-  ' _ "$SQSH"
+    exec ./xkfyz_loader .
+  ' _ "$SQSH" 2> ./u4exec.txt
 fi
 
 exec ./xkfyz_loader . 2> ./u4exec.txt

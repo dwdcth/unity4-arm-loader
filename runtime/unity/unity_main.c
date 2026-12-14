@@ -2020,7 +2020,7 @@ int main(int argc, char **argv) {
   fprintf(stderr, "== ANativeActivity_onCreate = %p ==\n", (void *)na_on_create);
   if (!na_on_create)
     fatal_error("ANativeActivity_onCreate not found in libmain.so");
-  if (!getenv("U4_SKIP_ONCREATE")) {
+  if (!u4_skip_oncreate()) {
 
   void (*on_create)(ANativeActivity *, void *, size_t) =
       (void (*)(ANativeActivity *, void *, size_t))na_on_create;

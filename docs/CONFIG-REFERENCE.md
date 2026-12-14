@@ -20,6 +20,7 @@ ints, floats, comma lists.
 | `obb_version` | `1` | `GetStaticIntField(OBB_VERSIONCODE)` answer |
 | `apk` | `game_core.apk` | apk path passed to `nativeFile` (relative = game dir) |
 | `assets_dir` | `assets` | base directory served by the AAssetManager shims |
+| `skip_oncreate` | `1` | `1` = drive the UnityPlayer JNI lifecycle directly (skip `ANativeActivity_onCreate` and the NativeActivity ALooper/SDL input pump; `gamepad_evdev` owns input); `0` = run the classic NativeActivity glue |
 
 ## [video]
 
@@ -74,8 +75,9 @@ ints, floats, comma lists.
 Input/UI:
 - `U4_MOUSE_SOURCE=1` — injected events report SOURCE_MOUSE /
   TOOL_TYPE_MOUSE (some UIs only read `Input.mousePosition`).
-- `U4_SKIP_ONCREATE=1` — drive the UnityPlayer JNI lifecycle instead of
-  the NativeActivity glue (the launch.sh default).
+- `U4_SKIP_ONCREATE=0|1` — short env override for `[game] skip_oncreate`
+  (default `1`, driving the UnityPlayer JNI lifecycle; `0` re-enables
+  the NativeActivity glue).
 
 GL negotiation (`egl_shim`):
 - `U4_RES=WxH` — force the window size (auto-detected otherwise).
