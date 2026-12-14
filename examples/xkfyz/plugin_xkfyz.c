@@ -13,8 +13,10 @@
  *   - START menu sequence: hide the tutorial-joystick guide overlay, then
  *     pop the settings/save panel (cFormGuide|HideJoyStick ->
  *     cFormSettingNew|Show) through the UnitySendMessage channel.
- *   - B (cancel): inject Esc (KeyCode 27) plus the modal's own close
- *     handler (cFormSettingNew|OnBtnClose).
+ *   - B (cancel): inject Esc (KeyCode 27) for battle cancel, and on the
+ *     Unity main thread close the topmost active modal panel (quit/save/
+ *     system/settings/character/bag/quest/skills/companions/shop/etc.)
+ *     via SendMessage so only open modals close and battle is untouched.
  *   - NGUI collider wake-up: the game's UI buttons ship flat prefab
  *     BoxColliders (size.z == 0 / isTrigger == 1) that PhysX never
  *     registers, so NGUI raycast clicks can never land. On the first
@@ -116,12 +118,91 @@ static const char *menu_message(int idx) {
 }
 
 static void on_cancel_press(int *keycode_out, const char **msg_out) {
-  /* the game's cancel paths (battle targeting via UINGUI.Update's
-   * GetKey(Escape)) key off Esc, which the touch channel alone never
-   * reaches; the game also has no Esc handler for modals, so post the
-   * settings panel's own close handler. */
+  /* Keep Esc (KeyCode 27) for battle targeting cancel (UINGUI.Update
+   * checks GetKeyDown(Escape)). Modal panel closing runs on the Unity
+   * main thread in on_cancel_main() so only an actually open modal is
+   * closed. */
   if (keycode_out) *keycode_out = 27; /* Unity KeyCode.Escape */
-  if (msg_out) *msg_out = "cFormSettingNew|OnBtnClose";
+  if (msg_out) *msg_out = NULL;
+}
+
+/* Check whether a modal form is currently visible. Most cForm* objects
+ * stay active permanently and toggle a direct child named "Group"
+ * (goGroup / m_Group) on Show/Hide; forms with child_name == NULL toggle
+ * their own GameObject active state. */
+static int modal_is_open(void *go, const char *child_name) {
+  if (!go || !u4_real_activeinh(go)) return 0;
+  if (!child_name) return 1;
+  void *tr = u4_real_gogettr ? u4_real_gogettr(go) : NULL;
+  if (!tr || !u4_real_childcount || !u4_real_getchild || !u4_real_intgo ||
+      !u4_real_objname)
+    return 0;
+  int n = u4_real_childcount(tr);
+  int matched = 0, any_active = 0;
+  for (int i = 0; i < n; i++) {
+    void *c = u4_real_getchild(tr, i);
+    void *cgo = c ? u4_real_intgo(c) : NULL;
+    if (!cgo) continue;
+    int act = u4_real_activeinh(cgo) != 0;
+    char nm[64] = "";
+    u4_monostr_ascii(u4_real_objname(cgo), nm, sizeof nm);
+    if (strcmp(nm, child_name) == 0) {
+      matched = 1;
+      if (act) return 1;
+    }
+    if (act) any_active = 1;
+  }
+  return matched ? 0 : any_active;
+}
+
+/* Main-thread B-button modal close: inspect closeable modal forms in
+ * topmost-first priority order and close at most ONE open panel per
+ * press using verified Assembly-CSharp close methods (SendMessageOptions
+ * DontRequireReceiver = 1). */
+static void on_cancel_main(void) {
+  if (!u4_real_gofind || !u4_real_activeinh || !u4_real_gosend ||
+      !u4_mono_domget || !u4_mono_strnew)
+    return;
+  void *dom = u4_mono_domget();
+  if (!dom) return;
+
+  static const struct {
+    const char *go_name;
+    const char *child_name;
+    const char *close_method;
+  } modals[] = {
+      /* Topmost confirmation / alert dialogs */
+      {"cFormQuitGame", "Group", "Hide"},
+      {"cFormSerialDlg", "Group", "Hide"},
+      /* Settings / Save-Load / System overlays */
+      {"cFormSaveLoad", "Group", "FormClose"},
+      {"cFormSystem", "Group", "SystemClose"},
+      {"cFormSettingNew", "Group", "OnBtnClose"},
+      /* Achievements / Shop / Post / Legacy Status */
+      {"cFormAchievementNew", "Group", "OnBtnClose"},
+      {"cFormAchievement", "BackGround", "BtnExitOnClick"},
+      {"cFormStore", "Group", "BtnCloseOnClick"},
+      {"cFormRelay", "Group", "FormClose"},
+      {"cFormStatus", "Group", "BtnCloseOnClick"},
+      /* In-game menu panels (character, bag, quest, chronicle, skills, team) */
+      {"cFormPlayer", "Group", "Hide"},
+      {"cFormPackage", "Group", "Hide"},
+      {"cFormTask", "Group", "Hide"},
+      {"cFormJingLi", "Group", "Hide"},
+      {"cFormWuYi", "Group", "Hide"},
+      {"cFormXiaKe", "Group", "OnBtnClose"},
+      /* Strategy sub-panel under cFormTime (self-toggled) */
+      {"UI Root/cFormTime/Group/UIStrategy", NULL, "OnClickBtnClose"},
+  };
+
+  for (size_t i = 0; i < sizeof(modals) / sizeof(modals[0]); i++) {
+    void *go = u4_real_gofind(u4_mono_strnew(dom, modals[i].go_name));
+    if (!modal_is_open(go, modals[i].child_name)) continue;
+    fprintf(stderr, "[PAD] B -> close %s.%s()\n", modals[i].go_name,
+            modals[i].close_method);
+    u4_real_gosend(go, u4_mono_strnew(dom, modals[i].close_method), NULL, 1);
+    return;
+  }
 }
 
 /* ---------------- zero-Z scale restore ----------------
@@ -259,4 +340,5 @@ const u4_plugin_t u4_plugin_impl = {
                             * game's UI ships RGBA4444 already) */
     .menu_message = menu_message,
     .on_cancel_press = on_cancel_press,
+    .on_cancel_main = on_cancel_main,
 };

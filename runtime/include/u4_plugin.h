@@ -83,6 +83,12 @@ typedef struct u4_plugin {
    * `msg_out` (may be NULL) one "GameObject|Method" message (NULL =
    * none). (gamepad thread) */
   void (*on_cancel_press)(int *keycode_out, const char **msg_out);
+
+  /* Main-thread safe point: fires at most once per CANCEL (B) press edge
+   * inside Unity's main-thread input poll so the plugin can inspect active
+   * UI modals and close only the topmost one via SendMessage.
+   * (Unity/Mono thread) */
+  void (*on_cancel_main)(void);
 } u4_plugin_t;
 
 /* The plugin instance. Weak definition in plugin_default.c (all-NULL);

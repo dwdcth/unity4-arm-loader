@@ -224,11 +224,18 @@ static unsigned char u4_vi_getkeyupint(int kc) {
   if (u4_pad_key(&g_frame, kc) == U4_ENDED) return 1;
   return u4_real_getkeyupint ? u4_real_getkeyupint(kc) : 0;
 }
+static int u4_cancel_pending = 0;
+
 static int u4_vi_touchcount(void) {
   /* main-thread safe point: the game plugin may walk/fix the managed
    * object tree here (every UI frame polls touchCount). */
   if (u4_plugin_impl.on_touch_poll)
     u4_plugin_impl.on_touch_poll();
+  if (u4_cancel_pending) {
+    u4_cancel_pending = 0;
+    if (u4_plugin_impl.on_cancel_main)
+      u4_plugin_impl.on_cancel_main();
+  }
   if (!u4_screen_w && u4_real_screen_w) {
     u4_screen_w = u4_real_screen_w();
     u4_screen_h = u4_real_screen_h();
@@ -1642,6 +1649,8 @@ static void *u4_render_thread(void *unused) {
         pad_snap.down[U4_CLICK] = 0;
       }
       u4_pad_next_frame(&g_frame, pad_snap);
+      if (g_frame.phase[U4_CANCEL] == U4_BEGAN)
+        u4_cancel_pending = 1;
       {
         static int pad_dbg = -1;
         if (pad_dbg < 0) {
@@ -1796,6 +1805,7 @@ static void *u4_render_thread(void *unused) {
         /* bracket nativeRender — this thread IS UnityMain. */
         u4_lvltime_render_begin();
         unsigned char alive = s_render(s_env, s_thiz);
+        u4_cancel_pending = 0; /* never let an unconsumed cancel go stale */
         if (alive && u4_lvltime_enabled())
           u4_lvltime_render_end(u4_loaded_level ? u4_loaded_level() : -1,
                                 (unsigned long)sonic_frame_for_imports);
