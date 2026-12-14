@@ -32,7 +32,7 @@
 |---|---|---|
 | `disable_components` | *(空)* | 逗号分隔的组件类型名列表，在每个游戏关卡的所有活跃相机上禁用这些组件（后处理特效黑名单） |
 | `keep_effects` | `0` | 硬总开关：设为 `1` 时绝不禁用任何特效组件 |
-| `occlusion_culling` | `-1` | `Camera.useOcclusionCulling` 三态：`-1` 不改动游戏默认；`0` 在相机清扫时强制关闭 Umbra CPU 软件遮挡剔除（参考游戏战斗场景 UnityMain 的第一大 CPU 热点，~2 ms/帧；开阔场地关闭后剔除遍历成本直接消失，密集城镇需实测确认 draw call 上升是否吃掉收益）；`1` 强制开启。经官方 icall `Camera::set_useOcclusionCulling`（整数布尔走 `r1`，与 `Behaviour::set_enabled` 同一 ABI）应用，仅对标志位实际变化的相机记录一行日志（`[fx] cam "main" useOcclusionCulling -> 0`）。受 `keep_effects` 与 fx 门控约束 |
+| `occlusion_culling` | `0` | `Camera.useOcclusionCulling` 三态：`-1` 不改动游戏默认；`0` 在相机清扫时强制关闭 Umbra CPU 软件遮挡剔除；`1` 强制开启。默认 `0` 以实测为准：城镇 M0005（Save0 槽 1 直读，交错 A/B 两对）稳态 +2.06/+2.17 FPS，每帧 draw call 仅 +3%、顶点 +3.8%（Panfrost 完全吸收多出的几何量，场景为 CPU 瓶颈；战斗场景 Umbra 亦为 UnityMain 第一大热点 ~2 ms/帧）；关闭剔除只会"多画"而非漏画，无几何缺失风险。经官方 icall `Camera::set_useOcclusionCulling`（整数布尔走 `r1`，与 `Behaviour::set_enabled` 同一 ABI）应用，仅对标志位实际变化的相机记录一行日志（`[fx] cam "main" useOcclusionCulling -> 0`）。受 `keep_effects` 与 fx 门控约束 |
 | `all` | `1` | 对所有游戏关卡（`>= 2`）启用门控；`0` = 传统单关卡模式 |
 | `legacy` | `0` | 传统模式：仅对 `legacy_level` 执行门控 |
 | `legacy_level` | `7` | 传统模式下受门控的关卡编号 |
@@ -57,7 +57,7 @@
 
 | 键名 | 默认值 | 说明 |
 |---|---|---|
-| `sample_rate` | `0` | `AudioSettings.outputSampleRate`（经官方 icall `get_/set_outputSampleRate` 应用，每次进入关卡的清扫点重申）。`0` = 保留引擎默认；`8000..48000` 范围内的值降低 FMOD 混音采样率——`22050` / `24000` 在小掌机扬声器上可省约一半 DSP 混音开销。带 `get() != set()` 守卫：引擎实际值已一致时绝不重复设置（避免无谓地重置 FMOD） |
+| `sample_rate` | `0` | `AudioSettings.outputSampleRate`（经官方 icall `get_/set_outputSampleRate` 应用，每次进入关卡的清扫点重申）。`0` = 保留引擎默认；`8000..48000` 范围内的值降低 FMOD 混音采样率。带 `get() != set()` 守卫：引擎实际值已一致时绝不重复设置（避免无谓地重置 FMOD）。实测数据（M0005 城镇稳态成对 A/B）：引擎默认为 `24000`，`22050` 生效确认（`[audio] outputSampleRate 24000 -> 22050`）但 FPS 差 -0.21（方差内）——掌机上 FMOD 混音不在瓶颈路径，保持默认 `0`，仅作已验证可用的选配开关 |
 
 ## [perf]
 

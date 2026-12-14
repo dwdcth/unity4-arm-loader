@@ -36,7 +36,7 @@ ints, floats, comma lists.
 |---|---|---|
 | `disable_components` | *(empty)* | comma list of component type names disabled on every active camera on every gameplay level (the image-effect kill list) |
 | `keep_effects` | `0` | hard off-switch: never disable anything |
-| `occlusion_culling` | `-1` | `Camera.useOcclusionCulling` tri-state: `-1` never touches the game default; `0` forces the Umbra CPU software occlusion culling OFF on the camera sweep (the #1 UnityMain hotspot on the reference game's battle scene, ~2 ms/frame — open arenas lose the cull walk entirely, dense towns need a real A/B to confirm draw-call growth does not eat the win); `1` forces it ON. Applied through the official `Camera::set_useOcclusionCulling` icall (integer bool in `r1`, same ABI as `Behaviour::set_enabled`); only cameras whose flag actually changes log one line (`[fx] cam "main" useOcclusionCulling -> 0`). Honors `keep_effects` and the fx gate |
+| `occlusion_culling` | `0` | `Camera.useOcclusionCulling` tri-state: `-1` never touches the game default; `0` forces the Umbra CPU software occlusion culling OFF on the camera sweep; `1` forces it ON. Default `0` is measurement-backed: town M0005 (Save0 slot 1 direct load, two interleaved A/B pairs) gained +2.06/+2.17 FPS steady-state at just +3% draw calls and +3.8% verts per frame (Panfrost absorbs the extra geometry — the scene is CPU-bound; Umbra is also the #1 UnityMain battle hotspot at ~2 ms/frame), and disabling culling can only over-draw, never drop geometry. Applied through the official `Camera::set_useOcclusionCulling` icall (integer bool in `r1`, same ABI as `Behaviour::set_enabled`); only cameras whose flag actually changes log one line (`[fx] cam "main" useOcclusionCulling -> 0`). Honors `keep_effects` and the fx gate |
 | `all` | `1` | gating applies to every gameplay level (>= 2); `0` = per-level legacy mode |
 | `legacy` | `0` | legacy mode: gate only `legacy_level` |
 | `legacy_level` | `7` | the gated level in legacy mode |
@@ -61,7 +61,7 @@ ints, floats, comma lists.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `sample_rate` | `0` | `AudioSettings.outputSampleRate` (applied through the official `get_/set_outputSampleRate` icalls, reasserted on the level-entry sweep). `0` = keep the engine default; a value in `8000..48000` lowers FMOD's mixing rate — `22050` / `24000` roughly halves DSP mixing cost on small handheld speakers. Guarded by `get() != set()`: an already-matching engine is never reset (FMOD is not disturbed unnecessarily) |
+| `sample_rate` | `0` | `AudioSettings.outputSampleRate` (applied through the official `get_/set_outputSampleRate` icalls, reasserted on the level-entry sweep). `0` = keep the engine default; a value in `8000..48000` lowers FMOD's mixing rate. Guarded by `get() != set()`: an already-matching engine is never reset (FMOD is not disturbed unnecessarily). Measured (town M0005 paired A/B): the engine default is `24000`, and `22050` applies cleanly (`[audio] outputSampleRate 24000 -> 22050`) but the FPS delta is -0.21 (within variance) — FMOD mixing is off the bottleneck path on this handheld, so the default stays `0` as a verified opt-in knob |
 
 ## [perf]
 
