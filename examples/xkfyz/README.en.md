@@ -28,8 +28,15 @@ gamepad play.
 From the repository root:
 
 ```sh
-make example-xkfyz        # -> build/xkfyz_loader (ARM32 binary)
+make example-xkfyz                      # default VIDEO_BACKEND=all: SDL2 + native DMA-BUF/GBM/DRM
+make VIDEO_BACKEND=sdl2 example-xkfyz   # conservative legacy build (SDL2 only)
+make VIDEO_BACKEND=dmabuf example-xkfyz # pure DMA-BUF video (zero SDL_INIT_VIDEO/SDL_GL_*)
 ```
+
+The display backend is not fixed at compile time: switch at runtime via
+`./launch.sh --backend=<auto|dmabuf|kmsdrm|wayland|x11|sdl2>` or
+`[display] backend` in `game.ini`; a backend that fails to initialize
+falls back along the chain automatically (SDL2 as the final safety net).
 
 ## 3. Prepare the game directory (recommended: one-command SquashFS packager)
 
@@ -88,7 +95,7 @@ Optional performance add-ons (each is a fallback-safe no-op when absent):
 | Input | Action |
 |---|---|
 | Left stick | Move virtual cursor; in town scenes (walk mode) walks the character via the on-screen joystick |
-| D-pad | Camera control in 3D scenes (rotate + zoom/tilt in town/world, disable via `[input] dpad_camera`); in 2D/UI scenes moves the cursor like the left stick |
+| D-pad | Camera control in 3D scenes (disable via `[input] dpad_camera`): left/right yaw continuously through the full 360°; up/down zoom (`dpad_camera_vertical = tilt` switches to pitch). Town-locked distance/tilt ranges are unlocked automatically while wall collision stays native; in 2D/UI scenes moves the cursor like the left stick |
 | Right stick | Move the cursor (fast pointer) |
 | A (east) | Click / confirm (virtual touch at the cursor) |
 | B (south) | Cancel — injects Esc for battle targeting and closes the topmost open modal panel (settings, save/load, character, bag, quest, skills, shop, etc.) |
@@ -103,7 +110,8 @@ Optional performance add-ons (each is a fallback-safe no-op when absent):
 
 START's menu, B's Esc injection and the D-pad camera control are
 game-plugin behavior (`plugin_xkfyz.c`); remap them there for a
-different layout.
+different layout. While the D-pad owns the camera, the left stick keeps
+walking and the right stick keeps steering the cursor, independently.
 
 ## 5. Measured performance (X35S, 640×480, defaults from game.ini)
 
@@ -114,6 +122,12 @@ different layout.
 | Homestead bedroom (save slot 2) | ~59.6 | |
 | Town outdoors M0005 (save slot 1) | ~52–55 | post-effect disable list + `fixed_dt=0.04` active |
 | Luoyang opening (level 26) | ~52–55 | particle cap `max=150` active (see `[ps] clamped` lines) |
+
+Per-knob measured gains: `[fx] occlusion_culling = 0` +2.1 FPS in town
+M0005 (interleaved A/B); `[perf] force_neon = 1` +1.4 FPS; `[perf]
+collider_cache = 1` −1.2 s per scene enter (100% warm-hit rate);
+`[particles] skip_prewarm = 1` −4.7 s on lvl26 — the level 26 enter
+frame drops to **8.1 s → 1.8 s** overall.
 
 The optimization reasoning and A/B evidence for every knob live in
 [docs/en/PERFORMANCE-TUNING.md](../../docs/en/PERFORMANCE-TUNING.md).

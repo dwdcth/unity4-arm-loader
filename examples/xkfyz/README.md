@@ -17,8 +17,12 @@
 在仓库根目录执行：
 
 ```sh
-make example-xkfyz        # -> build/xkfyz_loader (ARM32 可执行文件)
+make example-xkfyz                      # 默认 VIDEO_BACKEND=all：SDL2 + 原生 DMA-BUF/GBM/DRM
+make VIDEO_BACKEND=sdl2 example-xkfyz   # 保守传统构建（仅 SDL2）
+make VIDEO_BACKEND=dmabuf example-xkfyz # 纯 DMA-BUF 视频构建（零 SDL_INIT_VIDEO/SDL_GL_*）
 ```
+
+显示后端不必在编译期定死：运行时用 `./launch.sh --backend=<auto|dmabuf|kmsdrm|wayland|x11|sdl2>` 或 `game.ini` 的 `[display] backend` 切换，任一后端初始化失败都会沿链自动回退（最终兜底 SDL2）。
 
 ## 3. 准备游戏目录（推荐：一键 SquashFS 打包脚本）
 
@@ -62,7 +66,7 @@ unzip -o /storage/roms/ports/xkfyz/game_core.apk 'lib/armeabi-v7a/*' 'assets/*' 
 | 输入 | 功能 |
 |---|---|
 | 左摇杆 | 移动虚拟光标；在城镇场景（行走模式）下通过屏幕虚拟摇杆控制角色移动 |
-| 十字键 | 3D 场景中控制相机（城镇/大世界旋转 + 缩放/俯仰，`[input] dpad_camera` 可关）；2D/UI 场景中与左摇杆一同移动光标 |
+| 十字键 | 3D 场景中控制相机（`[input] dpad_camera` 可关）：左右持续旋转，覆盖完整 360°；上下为缩放（`dpad_camera_vertical = tilt` 改为俯仰）。城镇中被游戏锁定的距离/俯仰范围会自动解锁，墙体碰撞仍走游戏原生逻辑；2D/UI 场景中与左摇杆一同移动光标 |
 | 右摇杆 | 移动光标（快速指针） |
 | A（东） | 点击 / 确认（在光标处触发虚拟触控） |
 | B（南） | 取消 —— 战斗选目标时注入 Esc，并关闭最顶层打开的模态面板（设置、存取档、人物、背包、任务、武学、商店等） |
@@ -75,7 +79,7 @@ unzip -o /storage/roms/ports/xkfyz/game_core.apk 'lib/armeabi-v7a/*' 'assets/*' 
 | SELECT + START | 退出游戏（按住 SELECT ≥80 ms 后按 START，或任意顺序同时按住 ≥280 ms） |
 | L/R 肩键 + ESC（键盘） | 退出（前端回退方式） |
 
-START 呼出菜单、B 键注入 Esc 与十字键相机控制属于游戏插件行为（`plugin_xkfyz.c`），如需其他布局可在该文件中重新映射。
+START 呼出菜单、B 键注入 Esc 与十字键相机控制属于游戏插件行为（`plugin_xkfyz.c`），如需其他布局可在该文件中重新映射。十字键接管相机期间，左摇杆仍专职行走、右摇杆仍专职移动光标，三者互不抢占。
 
 ## 5. 实测性能（X35S，640×480，`game.ini` 默认配置）
 
@@ -86,6 +90,8 @@ START 呼出菜单、B 键注入 Esc 与十字键相机控制属于游戏插件�
 | 逍遥谷居室（存档 2） | ~59.6 | |
 | 城镇室外 M0005（存档 1） | ~52–55 | 后处理禁用列表 + `fixed_dt=0.04` 生效 |
 | 洛阳开场（level 26） | ~52–55 | 粒子上限 `max=150` 生效（日志可见 `[ps] clamped` 行） |
+
+各开关的单独实测收益：`[fx] occlusion_culling = 0` 城镇 M0005 交错 A/B +2.1 FPS；`[perf] force_neon = 1` +1.4 FPS；`[perf] collider_cache = 1` 进场景 −1.2 s（热命中率 100%）；`[particles] skip_prewarm = 1` `lvl26` −4.7 s——`level 26` 进场景帧合计 **8.1 s → 1.8 s**。
 
 每项开关的优化依据与 A/B 实测证据详见 [docs/PERFORMANCE-TUNING.md](../../docs/PERFORMANCE-TUNING.md)。
 

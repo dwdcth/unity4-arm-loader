@@ -40,7 +40,17 @@ NEON probes a compatible view on AArch64 kernels (the engine's own NEON
 skinning path dispatches via `AT_HWCAP` and is unaffected); and
 `[perf] collider_cache` caches PhysX collision-mesh cooks by content
 hash (RAM LRU + CRC-validated disk layer) so scene enters stop
-re-paying the cooking cost. Every key:
+re-paying the cooking cost; `[particles] skip_prewarm` skips the
+automatic prewarm fast-forward inside Shuriken `Play()` (X35S `lvl26`
+load frame 6.5 s → 1.8 s; stacked with `collider_cache`, 8.1 s →
+1.8 s / −78%); `[fx] occlusion_culling = 0` turns Umbra 3 CPU occlusion
+culling off (+2.1 FPS interleaved A/B in X35S town M0005); `[input]
+dpad_camera` drives 3D camera control from the D-pad (360° yaw +
+zoom/tilt, leaving the left stick to walk and the right stick to steer
+the cursor); and `[display] backend` switches at runtime across
+`auto | dmabuf | kmsdrm | wayland | x11 | sdl2` with automatic
+fallback (the zero-Wayland/X11 `dmabuf-ipc` path verified at 60 FPS on
+X35S). Every key:
 [docs/en/CONFIG-REFERENCE.md](docs/en/CONFIG-REFERENCE.md).
 
 ## Repository layout
@@ -51,7 +61,7 @@ re-paying the cooking cost. Every key:
 | [`examples/xkfyz/`](examples/xkfyz/README.en.md) | complete Tale of Wuxia port: plugin, game.ini, launcher, AOT dialog patch, player guide |
 | [`tools/`](tools/README.en.md) | offline porting helpers: IL audit, threaded-rendering patcher, texture repacker, SquashFS verifier, publish audit |
 | `tests/` | host unit tests (`make test`) |
-| `docs/en/` | [architecture](docs/en/ARCHITECTURE.md), [porting guide](docs/en/PORTING-GUIDE.md), [performance tuning](docs/en/PERFORMANCE-TUNING.md), [config reference](docs/en/CONFIG-REFERENCE.md) |
+| `docs/en/` | [architecture](docs/en/ARCHITECTURE.md), [porting guide](docs/en/PORTING-GUIDE.md), [performance tuning](docs/en/PERFORMANCE-TUNING.md), [config reference](docs/en/CONFIG-REFERENCE.md), [DMA-BUF display protocol](docs/en/DMABUF-PROTOCOL.md) |
 
 ## Quick start
 
@@ -88,6 +98,9 @@ porting a different game: [docs/en/PORTING-GUIDE.md](docs/en/PORTING-GUIDE.md).
 | Homestead bedroom | ~59.6 |
 | Town outdoors (M0005) | ~52–55 |
 | Battle / opening (level 26) | ~52–55 |
+
+Scene loads shrank too: the level 26 enter frame went **8.1 s → 1.8 s**
+(`[perf] collider_cache` + `[particles] skip_prewarm` combined, −78%).
 
 How each number was earned (and which "obvious" optimizations measured
 as null or negative): [docs/en/PERFORMANCE-TUNING.md](docs/en/PERFORMANCE-TUNING.md).
