@@ -1,0 +1,69 @@
+/*
+ * pad_frame.c -- pure per-frame input state machine (host-testable).
+ *
+ * Advance once per Unity frame. Reading an icall must never consume an
+ * edge: both the UI and the tiles may query the same button in the same
+ * frame. Split from gamepad_evdev.c so the logic builds/tests anywhere
+ * (the evdev sampler needs Linux).
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "gamepad_evdev.h"
+
+/* Advance once per Unity frame. Reading an icall must never consume an edge:
+ * both the UI and the tiles may query the same button in the same frame. */
+void u4_pad_next_frame(U4PadFrame *t, U4PadState pad) {
+  t->dx = t->dy = 0;
+  t->hat_x = pad.hat_x;
+  t->hat_y = pad.hat_y;
+  t->stick_lx = pad.stick_lx;
+  t->stick_ly = pad.stick_ly;
+  for (int i = 0; i < U4_ACTIONS; ++i) {
+    int same = pad.press[i] == t->press[i];
+    int phase = t->phase[i];
+    if (phase == U4_BEGAN || phase == U4_HELD) {
+      /* NGUI needs a held frame even when a tap fits between two frames. */
+      int hold = (same && pad.down[i]) || (i == U4_CLICK && phase == U4_BEGAN);
+      t->phase[i] = hold ? U4_HELD : U4_ENDED;
+    } else if (!same) {
+      t->press[i] = pad.press[i];
+      t->phase[i] = U4_BEGAN;
+    } else {
+      t->phase[i] = U4_IDLE;
+    }
+  }
+  if (t->phase[U4_CLICK] == U4_IDLE) {
+    /* Hover must follow the cursor before the next click. */
+    t->x = pad.x;
+    t->y = pad.y;
+  } else if (t->phase[U4_CLICK] == U4_BEGAN) {
+    t->x = pad.press_x;
+    t->y = pad.press_y;
+  } else if (t->press[U4_CLICK] == pad.press[U4_CLICK]) {
+    float x = pad.down[U4_CLICK] ? pad.x : pad.release_x;
+    float y = pad.down[U4_CLICK] ? pad.y : pad.release_y;
+    t->dx = x - t->x;
+    t->dy = y - t->y;
+    t->x = x;
+    t->y = y;
+  }
+}
+
+int u4_pad_mouse(const U4PadFrame *frame, int button) {
+  if (button == 0) return frame->phase[U4_CLICK];
+  if (button == 1) return frame->phase[U4_CANCEL];
+  return U4_IDLE;
+}
+
+int u4_pad_key(const U4PadFrame *frame, int keycode) {
+  /* Unity KeyCode.Mouse0 through Mouse6 share the mouse button phases. */
+  if (keycode >= 323 && keycode <= 329) return u4_pad_mouse(frame, keycode - 323);
+  switch (keycode) {
+    case '1': return frame->phase[U4_SKILL1];
+    case '2': return frame->phase[U4_SKILL2];
+    case '3': return frame->phase[U4_SKILL3];
+    case '\t': return frame->phase[U4_NEXT];
+    default: return U4_IDLE;
+  }
+}
+
