@@ -16,6 +16,9 @@ export SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-pulseaudio}
 # Drive the UnityPlayer JNI lifecycle directly (bypasses the NativeActivity
 # glue thread); game.ini carries everything else.
 export U4_SKIP_ONCREATE=${U4_SKIP_ONCREATE:-1}
+# Optional save-data isolation (see [paths] in game.ini): export
+# U4_SAVE_DIR=/storage/saves/xkfyz to redirect all game writes there
+# instead of the game dir.
 
 # Prefer data-aot.sqsh (includes precompiled AOT images) over data.sqsh.
 SQSH=""

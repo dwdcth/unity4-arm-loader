@@ -52,6 +52,19 @@
 | `fixed_dt` | `0` | 持续重新应用的 `Time.fixedDeltaTime`（`0` = 保留引擎默认的 `0.02`；`0.04` 可将固定步长频率减半） |
 | `async_load` | `1` | 将同步 `Application.LoadLevel` 切换至异步工作线程路径（启用前请先对调用点做 IL 审计！） |
 
+## [perf]
+
+| 键名 | 默认值 | 说明 |
+|---|---|---|
+| `force_neon` | `1` | 为游戏虚拟化 `/proc/cpuinfo`：`Features` 行替换为按本进程 compat `AT_HWCAP` 位推导的 32 位令牌名。修复 Unity 4.x 引擎在 AArch64 内核上 `strstr("neon")` 探测失败、静默回退到标量 VFP 顶点/蒙皮路径的问题。仅当宿主确实报告 NEON 时启用（否则照常提供真实文件，零行为差异）；`0` = 完全关闭 |
+
+## [paths]
+
+| 键名 | 默认值 | 说明 |
+|---|---|---|
+| `save_dir` | （空） | 可写目录隔离：配置后游戏的可写路径（JNI `getFilesDir` / `getExternalFilesDir` / `getCacheDir` / `getStorageDir`、`ANativeActivity.internalDataPath/externalDataPath`、`/data/data/<pkg>/...` 等绝对前缀）全部重定向到该目录（启动时自动 `mkdir -p`），游戏目录即可保持 100% 只读。环境变量 `U4_SAVE_DIR`（简短别名）与 `U4_PATHS_SAVE_DIR` 均可覆盖。**留空 = 逐字节保持历史行为**（写入门留在游戏目录内） |
+| `save_rel` | （空） | 可选：游戏自身使用的相对存档目录名（如 `SaveData`）。配置后 `./<save_rel>/...` 相对写入也移入 `save_dir`；仅当该名字作为**完整路径段**出现时匹配（`SaveData2` 不会误命中） |
+
 ## [input]
 
 | 键名 | 默认值 | 说明 |
@@ -60,6 +73,9 @@
 | `walk` | `1` | 行走模式：左摇杆合成游戏虚拟摇杆拖拽（由插件判定生效时机），右摇杆控制光标 |
 | `joy_x` / `joy_y` | `83` / `73` | 虚拟摇杆中心在游戏输入坐标系中的位置（行走模式） |
 | `joy_r` | `40` | 虚拟摇杆拖拽半径 |
+| `touchscreen` | `1` | 实体触屏支持（evdev 多点触控 `ABS_MT_POSITION_X/Y` + `BTN_TOUCH`，或单点 `ABS_X/Y` + `BTN_TOUCH`）。手指按下期间触屏以最高优先级接管统一触控通道（同时驱动 `Input` icall 与 `nativeInjectEvent` MotionEvent）；手柄光标 / A 键冻结并在抬手后干净恢复。无触屏设备自动空转（零开销） |
+| `touch_swap_xy` | `0` | 触屏坐标轴交换（横屏安装的竖屏面板） |
+| `touch_invert_x` / `touch_invert_y` | `0` / `0` | 触屏 X / Y 轴反向 |
 
 ## [mono]
 
