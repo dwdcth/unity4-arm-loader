@@ -252,6 +252,13 @@ static void test_l1(void) {
   uint8_t *big = malloc(2048);
   cc_l1_put(hB, big, 2048);
   check("l1: oversize entry rejected", !cc_l1_find(hB) && g_l1_bytes == 800);
+  uint8_t *dup = malloc(400);
+  memset(dup, 0x5a, 400);
+  cc_l1_put(hA, dup, 400); /* duplicate hash: second copy rejected */
+  cc_l1_slot *a_slot = cc_l1_find(hA);
+  check("l1: duplicate hash does not double-insert",
+        a_slot && a_slot->size == 400 && a_slot->data[0] == 0xa5 &&
+        g_l1_bytes == 800);
   l1_reset();
   g_l1_budget = 16u * 1024 * 1024;
 }

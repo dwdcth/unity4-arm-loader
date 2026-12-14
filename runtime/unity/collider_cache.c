@@ -341,6 +341,12 @@ static void cc_l1_put(const uint8_t hash[16], uint8_t *data, size_t size) {
     free(data);
     return;
   }
+  /* two concurrent misses on the same mesh can race past the find in
+   * cc_hook_common; only the first miss owns the slot */
+  if (cc_l1_find(hash)) {
+    free(data);
+    return;
+  }
   cc_l1_slot *s = NULL;
   for (int i = 0; i < CC_L1_SLOTS; i++)
     if (!g_l1[i].valid) {
@@ -608,7 +614,11 @@ static int cc_in_bl_range(uintptr_t stub, uintptr_t from) {
 
 /* Prefer the untouched RWX tail of libunity's 256 MB arena (mapped by
  * load_stage, only the text range was hardened to RX); fall back to a
- * hinted anonymous page. */
+ * hinted anonymous page.
+ * SHARED-PAGE PROTOCOL: this file owns arena offset +0x2000 (bytes
+ * 0..32 of that page, two 8-byte stubs); prewarm_guard.c takes +0x3000.
+ * Any future hook must pick the next free 0x1000 slot up — the arena
+ * tail is never grown dynamically. */
 static void *cc_alloc_trampoline(uintptr_t bl_a, uintptr_t bl_b) {
   if (data_base && data_size && data_size < (64u << 20)) {
     uintptr_t t = (uintptr_t)data_base + ((data_size + 0xfff) & ~(uintptr_t)0xfff) + 0x2000;
@@ -822,6 +832,10 @@ int u4_collider_cache_install(void) {
     fprintf(stderr, "[collider-cache] disabled by config\n");
     return 0;
   }
+  /* cc_disk_load / cc_disk_save run outside g_lock, so the lazy table
+   * init inside cc_crc32 could race on the first miss from two cook
+   * threads — prime it once here, single-threaded install time */
+  (void)cc_crc32(0, "", 0);
   long mb = u4_config_int("perf", "collider_cache_mb", 16);
   if (mb < 0)
     mb = 0;
@@ -866,7 +880,8 @@ int u4_collider_cache_install(void) {
   stub_tri[1] = (uint32_t)(uintptr_t)&cc_hook_tri;
   stub_cvx[0] = 0xe51ff004u;
   stub_cvx[1] = (uint32_t)(uintptr_t)&cc_hook_cvx;
-  __builtin___clear_cache((char *)tramp, (char *)tramp + 16);
+  /* stub_cvx spans bytes 16..24, so 16 would miss it */
+  __builtin___clear_cache((char *)tramp, (char *)tramp + 32);
 
   /* the current BL words re-confirm the scan's targets */
   uint32_t w_tri = *(const uint32_t *)bl_tri;
