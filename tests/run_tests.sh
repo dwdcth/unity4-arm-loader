@@ -22,6 +22,7 @@ run() {
 run config_test
 run fx_gate_test
 run pad_input_test
+run dpad_cam_test
 run softfp_classify_test
 run cpuinfo_test
 run touch_test

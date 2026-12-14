@@ -206,6 +206,10 @@ static unsigned char (*u4_real_getkeyint)(int);
 static unsigned char (*u4_real_getkeydownint)(int);
 static unsigned char (*u4_real_getkeyupint)(int);
 static int u4_held(int phase) { return phase == U4_BEGAN || phase == U4_HELD; }
+/* injected camera keys/axis (see u4_dpad_camera_poll below): the game's
+ * own camera controller reads them as held through the key/axis paths */
+static int u4_cam_key_l, u4_cam_key_r;
+static float u4_cam_scroll;
 /* one left-button source — button 0 (Mouse0/KeyCode 323) reads the touch
  * channel's state machine, so a pad click and a /dev/shm/u4_tap injection
  * report identically on the touch, mouse and KeyCode paths; the other
@@ -216,6 +220,10 @@ static int u4_vi_btn(int b) {
 static unsigned char u4_vi_getkeyint(int kc) {
   if (kc >= 323 && kc <= 329) return u4_held(u4_vi_btn(kc - 323));
   if (u4_held(u4_pad_key(&g_frame, kc))) return 1;
+  /* injected camera rotation keys — the game's own camera controller
+   * (Unity KeyCode convention, e.g. Q=113/E=101) reads them as held */
+  if ((u4_cam_key_l && kc == u4_cam_key_l) || (u4_cam_key_r && kc == u4_cam_key_r))
+    return 1;
   return u4_real_getkeyint ? u4_real_getkeyint(kc) : 0;
 }
 static unsigned char u4_vi_getkeydownint(int kc) {
@@ -230,11 +238,95 @@ static unsigned char u4_vi_getkeyupint(int kc) {
 }
 static int u4_cancel_pending = 0;
 
+/* ---- D-pad camera: key/axis injection + main-thread poll ----
+ * The plugin decides per frame whether a 3D camera controller owns the
+ * D-pad. While it does, the pad core keeps the hat out of the cursor mix
+ * (gamepad_evdev reads u4_dpad_cam_active) and the walk drag is
+ * synthesized from the left stick alone. Steering goes either through
+ * the plugin writing the controller's own fields, or — when the game's
+ * controller reads Input itself — through these injected key/axis slots
+ * so its Update() does the work with native damping. */
+void u4_input_set_cam_keys(int key_left, int key_right, float scroll_axis) {
+  u4_cam_key_l = key_left;
+  u4_cam_key_r = key_right;
+  u4_cam_scroll = scroll_axis;
+}
+
+/* UnityEngine.Input::GetAxis/GetAxisRaw (softfp float return). Override
+ * ONLY the "Mouse ScrollWheel" axis while a scroll value is injected;
+ * every other axis (and every call while the feature is idle) forwards
+ * to the real icall untouched. */
+static uint32_t (*u4_real_getaxis)(void *);
+static uint32_t (*u4_real_getaxisraw)(void *);
+static int u4_vi_axis_override(void *axis_name, uint32_t *out) {
+  if (u4_cam_scroll == 0.0f || !axis_name) return 0;
+  char nm[40];
+  u4_monostr_ascii(axis_name, nm, sizeof nm);
+  if (strcmp(nm, "Mouse ScrollWheel") != 0) return 0;
+  memcpy(out, &u4_cam_scroll, 4);
+  return 1;
+}
+static uint32_t u4_vi_getaxis(void *axis_name) {
+  uint32_t b;
+  if (u4_vi_axis_override(axis_name, &b)) return b;
+  return u4_real_getaxis ? u4_real_getaxis(axis_name) : 0;
+}
+static uint32_t u4_vi_getaxisraw(void *axis_name) {
+  uint32_t b;
+  if (u4_vi_axis_override(axis_name, &b)) return b;
+  return u4_real_getaxisraw ? u4_real_getaxisraw(axis_name) : 0;
+}
+
+/* Called from the touchCount takeover, frame-guarded so it runs at most
+ * once per Unity frame even when touchCount is polled repeatedly.
+ * /dev/shm/u4_dpad ("<hx> <hy> <frames>") overrides the physical hat for
+ * N frames — the same injection pattern as u4_tap, for automated tests. */
+extern volatile unsigned long sonic_frame_for_imports;
+static void u4_dpad_camera_poll(void) {
+  static unsigned long last_frame = (unsigned long)-1;
+  if (!u4_plugin_impl.on_dpad_camera) return;
+  if (sonic_frame_for_imports == last_frame) return;
+  last_frame = sonic_frame_for_imports;
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  double now = ts.tv_sec + ts.tv_nsec * 1e-9;
+  static double last_t;
+  float dt = (float)(now - last_t);
+  last_t = now;
+  if (dt < 0.001f) dt = 0.001f;
+  if (dt > 0.1f) dt = 0.1f;
+  static int inj_frames, inj_hx, inj_hy;
+  int inj_active = inj_frames > 0;
+  if (inj_active) {
+    inj_frames--;
+  } else {
+    FILE *df = fopen("/dev/shm/u4_dpad", "r");
+    if (df) {
+      int hx = 0, hy = 0, n = 0;
+      if (fscanf(df, "%d %d %d", &hx, &hy, &n) == 3 && n > 0) {
+        inj_hx = hx < 0 ? -1 : (hx > 0 ? 1 : 0);
+        inj_hy = hy < 0 ? -1 : (hy > 0 ? 1 : 0);
+        inj_frames = n;
+        inj_active = 1;
+        fprintf(stderr, "[CAM] u4_dpad inject %d,%d x%d\n", inj_hx, inj_hy, n);
+      }
+      fclose(df);
+      unlink("/dev/shm/u4_dpad");
+    }
+  }
+  int active = u4_plugin_impl.on_dpad_camera(
+      inj_active ? inj_hx : g_frame.hat_x, inj_active ? inj_hy : g_frame.hat_y,
+      dt);
+  u4_dpad_cam_active = active;
+  if (!active) u4_input_set_cam_keys(0, 0, 0.0f);
+}
+
 static int u4_vi_touchcount(void) {
   /* main-thread safe point: the game plugin may walk/fix the managed
    * object tree here (every UI frame polls touchCount). */
   if (u4_plugin_impl.on_touch_poll)
     u4_plugin_impl.on_touch_poll();
+  u4_dpad_camera_poll();
   if (u4_cancel_pending) {
     u4_cancel_pending = 0;
     if (u4_plugin_impl.on_cancel_main)
@@ -1179,6 +1271,18 @@ static void u4_add_icall(const char *name, void *fn) {
     } else if (strcmp(name, "UnityEngine.Input::GetMouseButtonUp") == 0) {
       fprintf(stderr, "[ICALL] takeover %s\n", name);
       fn = (void *)u4_vi_mbtnup;
+    } else if (!strcmp(name, "UnityEngine.Input::GetAxis") && !u4_real_getaxis &&
+               u4_plugin_impl.on_dpad_camera) {
+      /* dpad-camera only: the wrapper forwards everything except an
+       * injected Mouse ScrollWheel, so idle cost is one float compare */
+      fprintf(stderr, "[ICALL] takeover %s fn=%p\n", name, fn);
+      u4_real_getaxis = (uint32_t (*)(void *))fn;
+      fn = (void *)u4_vi_getaxis;
+    } else if (!strcmp(name, "UnityEngine.Input::GetAxisRaw") &&
+               !u4_real_getaxisraw && u4_plugin_impl.on_dpad_camera) {
+      fprintf(stderr, "[ICALL] takeover %s fn=%p\n", name, fn);
+      u4_real_getaxisraw = (uint32_t (*)(void *))fn;
+      fn = (void *)u4_vi_getaxisraw;
     } else if (strstr(name, "Input::")) {
       static int n = 0;
       if (n++ < 40) fprintf(stderr, "[ICALL] reg %s -> %p\n", name, fn);
@@ -1622,6 +1726,76 @@ void u4_monostr_ascii(void *monostr, char *out, unsigned cap) {
   out[i] = 0;
 }
 
+/* ---- mono field access (plugin surface via u4_icall.h) ----
+ * mono_object_get_class / mono_class_get_field_from_name /
+ * mono_field_get_value / mono_field_set_value, resolved lazily from
+ * libmono's on-disk dynsym (u4_sym_in_mod — the arena maps only the
+ * PT_LOAD segments). The MonoClassField* is cached per (class pointer,
+ * name literal) so the per-frame camera writes skip the lookup. */
+void *(*u4_mono_obj_class)(void *);
+void *(*u4_mono_class_field)(void *, const char *);
+void (*u4_mono_field_getv)(void *, void *, void *);
+void (*u4_mono_field_setv)(void *, void *, void *);
+
+void *u4_mono_field_of(void *obj, const char *name) {
+  if (!obj || !name) return NULL;
+  if (!u4_mono_obj_class) {
+    u4_mono_obj_class = (void *(*)(void *))u4_sym_in_mod("libmono", "mono_object_get_class");
+    u4_mono_class_field = (void *(*)(void *, const char *))u4_sym_in_mod("libmono", "mono_class_get_field_from_name");
+    u4_mono_field_getv = (void (*)(void *, void *, void *))u4_sym_in_mod("libmono", "mono_field_get_value");
+    u4_mono_field_setv = (void (*)(void *, void *, void *))u4_sym_in_mod("libmono", "mono_field_set_value");
+  }
+  if (!u4_mono_obj_class || !u4_mono_class_field) return NULL;
+  void *klass = u4_mono_obj_class(obj);
+  if (!klass) return NULL;
+  static struct { int used; void *klass; const char *name; void *field; } cache[16];
+  for (int i = 0; i < 16; i++)
+    if (cache[i].used && cache[i].klass == klass && cache[i].name == name)
+      return cache[i].field;
+  void *f = u4_mono_class_field(klass, name);
+  for (int i = 0; i < 16; i++) {
+    if (!cache[i].used) {
+      cache[i].used = 1;
+      cache[i].klass = klass;
+      cache[i].name = name;
+      cache[i].field = f;
+      break;
+    }
+  }
+  return f;
+}
+
+float u4_mono_get_float(void *obj, const char *name, float def) {
+  void *f = u4_mono_field_of(obj, name);
+  float v;
+  if (!f || !u4_mono_field_getv) return def;
+  u4_mono_field_getv(obj, f, &v);
+  return v;
+}
+
+int u4_mono_set_float(void *obj, const char *name, float v) {
+  void *f = u4_mono_field_of(obj, name);
+  if (!f || !u4_mono_field_setv) return 0;
+  u4_mono_field_setv(obj, f, &v);
+  return 1;
+}
+
+int u4_mono_get_bool(void *obj, const char *name, int def) {
+  void *f = u4_mono_field_of(obj, name);
+  unsigned char v;
+  if (!f || !u4_mono_field_getv) return def;
+  u4_mono_field_getv(obj, f, &v);
+  return v != 0;
+}
+
+int u4_mono_set_bool(void *obj, const char *name, int v) {
+  void *f = u4_mono_field_of(obj, name);
+  unsigned char b = v ? 1 : 0;
+  if (!f || !u4_mono_field_setv) return 0;
+  u4_mono_field_setv(obj, f, &b);
+  return 1;
+}
+
 static void *u4_render_thread(void *unused) {
   /* core-pinning was tried and reverted — pinning UnityMain to one core
    * starved the UnityWorker pool and dropped frame rates on big.LITTLE
@@ -1654,6 +1828,7 @@ static void *u4_render_thread(void *unused) {
     unlink("/dev/shm/u4_tap"); /* clear stale taps from a previous run */
     unlink("/dev/shm/u4_key"); /* stale keys killed the engine at boot */
     unlink("/dev/shm/u4_msg");
+    unlink("/dev/shm/u4_dpad"); /* stale dpad-camera injection */
     while (!g_exit) {
       struct timespec deadline;
       clock_gettime(CLOCK_MONOTONIC, &deadline);
@@ -1743,8 +1918,12 @@ static void *u4_render_thread(void *unused) {
           jy = (float)u4_config_float("input", "joy_y", 73.0);
           jr = (float)u4_config_float("input", "joy_r", 40.0);
         }
-        float wx = g_frame.stick_lx + (float)g_frame.hat_x;
-        float wy = g_frame.stick_ly + (float)g_frame.hat_y;
+        /* dpad-camera owns the hat in 3D scenes — the walk drag then
+         * comes from the left stick alone (policy in pad_frame.c). */
+        float wx = u4_walk_axis(g_frame.stick_lx, g_frame.hat_x,
+                                u4_dpad_cam_active);
+        float wy = u4_walk_axis(g_frame.stick_ly, g_frame.hat_y,
+                                u4_dpad_cam_active);
         float wmag = sqrtf(wx * wx + wy * wy);
         if (wmag > 1) { wx /= wmag; wy /= wmag; }
         int walk_input = wmag > 0.3f;

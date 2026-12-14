@@ -61,7 +61,8 @@ unzip -o /storage/roms/ports/xkfyz/game_core.apk 'lib/armeabi-v7a/*' 'assets/*' 
 
 | 输入 | 功能 |
 |---|---|
-| 左摇杆 / 十字键 | 移动虚拟光标；在城镇场景（行走模式）下，左摇杆通过屏幕虚拟摇杆控制角色移动 |
+| 左摇杆 | 移动虚拟光标；在城镇场景（行走模式）下通过屏幕虚拟摇杆控制角色移动 |
+| 十字键 | 3D 场景中控制相机（城镇/大世界旋转 + 缩放/俯仰，`[input] dpad_camera` 可关）；2D/UI 场景中与左摇杆一同移动光标 |
 | 右摇杆 | 移动光标（快速指针） |
 | A（东） | 点击 / 确认（在光标处触发虚拟触控） |
 | B（南） | 取消 —— 战斗选目标时注入 Esc，并关闭最顶层打开的模态面板（设置、存取档、人物、背包、任务、武学、商店等） |
@@ -74,7 +75,7 @@ unzip -o /storage/roms/ports/xkfyz/game_core.apk 'lib/armeabi-v7a/*' 'assets/*' 
 | SELECT + START | 退出游戏（按住 SELECT ≥80 ms 后按 START，或任意顺序同时按住 ≥280 ms） |
 | L/R 肩键 + ESC（键盘） | 退出（前端回退方式） |
 
-START 呼出菜单与 B 键注入 Esc 属于游戏插件行为（`plugin_xkfyz.c`），如需其他布局可在该文件中重新映射。
+START 呼出菜单、B 键注入 Esc 与十字键相机控制属于游戏插件行为（`plugin_xkfyz.c`），如需其他布局可在该文件中重新映射。
 
 ## 5. 实测性能（X35S，640×480，`game.ini` 默认配置）
 

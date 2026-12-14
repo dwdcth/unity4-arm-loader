@@ -18,6 +18,9 @@ static int screen_w, screen_h;
 static pthread_mutex_t pad_lock = PTHREAD_MUTEX_INITIALIZER;
 static U4PadState shared_pad;
 
+/* written by unity_main's main-thread input poll; read here every tick */
+volatile int u4_dpad_cam_active = 0;
+
 U4PadState u4_pad_snapshot(void) {
   pthread_mutex_lock(&pad_lock);
   U4PadState pad = shared_pad;
@@ -244,13 +247,12 @@ static void *pad_thread(void *unused) {
     pad.stick_ly = ly;
     /* round-303 scheme: in walk mode (town) the left stick and dpad feed the
      * synthesized virtual-joystick drag in the render pump; the cursor tracks the
-     * right stick alone. Elsewhere the legacy mix applies. */
-    float cur_x = hat_x ? hat_x : lx + 1.6f * rx;
-    float cur_y = hat_y ? hat_y : ly + 1.6f * ry;
-    if (u4_walk_now) {
-      cur_x = 1.6f * rx;
-      cur_y = 1.6f * ry;
-    }
+     * right stick alone. Under dpad-camera the hat stays with the camera, so the
+     * cursor follows left + boosted right stick. Elsewhere the legacy mix
+     * applies. Policy lives in u4_pad_cursor_mix (host-testable). */
+    float cur_x, cur_y;
+    u4_pad_cursor_mix(u4_walk_now, u4_dpad_cam_active, hat_x, hat_y,
+                      lx, ly, rx, ry, &cur_x, &cur_y);
     move_pad(&pad, cur_x, cur_y, keys, swap_ab);
     ++samples;
     if ((!seen_left && (lx || ly)) || (!seen_right && (rx || ry)) ||

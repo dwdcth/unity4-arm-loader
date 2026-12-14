@@ -34,6 +34,30 @@ extern void *(*u4_mono_refltype)(const char *, void *); /* mono_reflection_type_
 /* ASCII copy of a MonoString (safe for NULL/small pointers). */
 void u4_monostr_ascii(void *monostr, char *out, unsigned cap);
 
+/* ---- mono field access (resolved lazily from libmono) ----
+ * Raw API pointers: mono_object_get_class / mono_class_get_field_from_name
+ * / mono_field_get_value / mono_field_set_value. NULL until first use. */
+extern void *(*u4_mono_obj_class)(void *);
+extern void *(*u4_mono_class_field)(void *, const char *);
+extern void (*u4_mono_field_getv)(void *obj, void *field, void *out);
+extern void (*u4_mono_field_setv)(void *obj, void *field, void *in);
+
+/* Typed wrappers with a per-(class,name) MonoClassField* cache. The
+ * getters return `def` and the setters return 0 whenever the object,
+ * field or libmono API is unavailable. Call from the Unity/Mono thread. */
+void *u4_mono_field_of(void *obj, const char *name);
+float u4_mono_get_float(void *obj, const char *name, float def);
+int u4_mono_set_float(void *obj, const char *name, float v);
+int u4_mono_get_bool(void *obj, const char *name, int def);
+int u4_mono_set_bool(void *obj, const char *name, int v);
+
+/* ---- D-pad camera key/axis injection ----
+ * Feed held Unity KeyCodes + a "Mouse ScrollWheel" axis value straight
+ * into the virtual input layer so the game's OWN camera controller
+ * (reading e.g. KeyCode Q/E + Mouse ScrollWheel) does the steering.
+ * Key 0 disables that key slot; scroll 0.0 forwards the real axis. */
+void u4_input_set_cam_keys(int key_left, int key_right, float scroll_axis);
+
 /* ---- captured Unity icalls (Unity 4.x) ---- */
 extern int (*u4_loaded_level)(void);                  /* Application::get_loadedLevel */
 extern void *(*u4_main_camera)(void);                 /* Camera::get_main */

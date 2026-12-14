@@ -87,6 +87,10 @@
 | `touchscreen` | `1` | 实体触屏支持（evdev 多点触控 `ABS_MT_POSITION_X/Y` + `BTN_TOUCH`，或单点 `ABS_X/Y` + `BTN_TOUCH`）。手指按下期间触屏以最高优先级接管统一触控通道（同时驱动 `Input` icall 与 `nativeInjectEvent` MotionEvent）；手柄光标 / A 键冻结并在抬手后干净恢复。无触屏设备自动空转（零开销） |
 | `touch_swap_xy` | `0` | 触屏坐标轴交换（横屏安装的竖屏面板） |
 | `touch_invert_x` / `touch_invert_y` | `0` / `0` | 触屏 X / Y 轴反向 |
+| `dpad_camera` | `1` | 3D 场景十字键相机控制：城镇/大世界直接驱动 `OrbitCam` 的 `Rotation`/`Distance`/`Tilt` 公共字段（其 LateUpdate 原生应用阻尼/钳制/穿墙检测）；战斗场景启用游戏 `CameraControl` 自带的 `enableKeyRotate`/`enableMouseWheelZoom` 并注入 KeyCode Q/E + Mouse ScrollWheel。相机接管期间左摇杆行走、右摇杆控光标、十字键控相机；2D/UI 场景（无 3D 相机控制器）自动回退为普通十字键行为。`0` 完全禁用 |
+| `dpad_camera_speed` | `90` | 十字键左右旋转 yaw 的速度（度/秒，钳制 10..360） |
+| `dpad_camera_vertical` | `zoom` | 十字键上/下的功能：`zoom` = 拉近拉远（`OrbitCam.Distance` / 战斗滚轮缩放）；`tilt` = 俯仰（`OrbitCam.Tilt`，速度为 yaw 的一半；战斗场景无俯仰，仍为缩放） |
+| `dpad_camera_zoom_speed` | `12` | 缩放速度（`OrbitCam.Distance` 世界单位/秒，钳制 1..60） |
 
 ## [mono]
 
@@ -123,13 +127,14 @@ GL 协商（`egl_shim`）：
 - `/dev/shm/u4_tap` — 写入 `"x y"` 触发一次虚拟触控（DOWN→MOVE→UP）。
 - `/dev/shm/u4_key` — 写入 `"<keycode>"` 触发一次按键按下。
 - `/dev/shm/u4_msg` — 写入 `"GameObject|Method"` 通过 `UnitySendMessage` 调用 C# 处理函数。
+- `/dev/shm/u4_dpad` — 写入 `"<hx> <hy> <frames>"`（如 `"1 0 20"` = 十字键右按 20 帧）在主线程输入轮询中覆盖物理十字键 N 帧，用于自动验证 D-Pad 相机控制。
 - `touch /dev/shm/u4_shot` — 将后缓冲（backbuffer）转储至 `/dev/shm/u4_shot.raw` + `.txt`。
 
 ## 手柄映射（`gamepad_evdev`，固定布局）
 
 | 输入 | 动作 |
 |---|---|
-| 左摇杆 / 十字键 | 移动光标（行走模式下为虚拟摇杆拖拽） |
+| 左摇杆 / 十字键 | 移动光标（行走模式下为虚拟摇杆拖拽）；开启 `[input] dpad_camera` 后 3D 场景中十字键改为控制相机，左摇杆独占行走 |
 | 右摇杆 | 移动光标（快速，1.6×） |
 | A（东）/ R2 | 点击（虚拟触控） |
 | B（南） | 取消（插件可注入 Esc / 关闭弹窗） |

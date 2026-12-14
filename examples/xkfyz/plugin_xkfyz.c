@@ -31,6 +31,11 @@
  *     object exists — the runtime then synthesizes its drag from the
  *     left stick ([input] joy_x/joy_y/joy_r in game.ini) and the cursor
  *     follows the right stick alone.
+ *   - D-pad camera: in 3D scenes the D-pad steers the camera instead of
+ *     the cursor — OrbitCam (town/world) via its public fields, battle
+ *     CameraControl via its own KeyCode Q/E + Mouse ScrollWheel reads
+ *     ([input] dpad_camera* keys in game.ini). 2D/UI scenes fall back
+ *     to normal D-pad behavior.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -40,6 +45,8 @@
 
 #include "u4_plugin.h"
 #include "u4_icall.h"
+#include "dpad_cam.h"
+#include "u4_config.h"
 
 /* ---------------- BFSdk channel SDK fake JNI ----------------
  * Method IDs handed out from our own tag space (odd pointers, never
@@ -326,6 +333,165 @@ static int probe_walk_mode(void) {
   return o != NULL;
 }
 
+/* ---------------- D-pad camera ----------------
+ * In 3D scenes the D-pad steers the camera instead of the cursor:
+ *   - town/world: OrbitCam on Camera.main — we step its public
+ *     Rotation/Distance/Tilt fields directly; its own LateUpdate then
+ *     applies damping, clamping and wall collision natively.
+ *   - battle: CameraControl (on the camera, its parent pivot, or the
+ *     object named "CameraControl") — the component itself reads
+ *     KeyCode Q/E + "Mouse ScrollWheel", so we just enable its two
+ *     flags and feed the keys/axis through the runtime's injection
+ *     slots.
+ * Returns 1 while a controller owns the D-pad so the runtime suppresses
+ * hat->cursor/walk (left stick walks, right stick moves the cursor);
+ * returns 0 in 2D/UI scenes so the D-pad keeps its normal behavior. */
+static struct {
+  int read, on, vertical_tilt;
+  float speed, zoom_speed;
+} cam_cfg;
+
+static void cam_cfg_load(void) {
+  if (cam_cfg.read) return;
+  cam_cfg.read = 1;
+  cam_cfg.on = u4_config_bool("input", "dpad_camera", 1);
+  cam_cfg.speed = (float)u4_config_float("input", "dpad_camera_speed", 90.0);
+  if (cam_cfg.speed < 10.0f) cam_cfg.speed = 10.0f;
+  if (cam_cfg.speed > 360.0f) cam_cfg.speed = 360.0f;
+  cam_cfg.zoom_speed = (float)u4_config_float("input", "dpad_camera_zoom_speed", 12.0);
+  if (cam_cfg.zoom_speed < 1.0f) cam_cfg.zoom_speed = 1.0f;
+  if (cam_cfg.zoom_speed > 60.0f) cam_cfg.zoom_speed = 60.0f;
+  const char *v = u4_config_str("input", "dpad_camera_vertical", "zoom");
+  cam_cfg.vertical_tilt = v && strcmp(v, "tilt") == 0;
+}
+
+/* find the camera controller for the current Camera.main; cached per
+ * camera pointer and re-probed when it changes or every ~60 frames
+ * (~1 s) so scene switches are picked up quickly. kind: 1 OrbitCam,
+ * 2 CameraControl. */
+static void cam_controller_probe(void **out, int *kind) {
+  *out = NULL;
+  *kind = 0;
+  void *cam = u4_main_camera ? u4_main_camera() : NULL;
+  void *go = cam ? u4_real_intgo(cam) : NULL;
+  void *dom = u4_mono_domget();
+  if (!go || !dom) return;
+  void *orbit = u4_real_getcomp(go, u4_mono_strnew(dom, "OrbitCam"));
+  if (orbit && u4_effect_enabled(orbit)) {
+    *out = orbit;
+    *kind = 1;
+    return;
+  }
+  /* battle: CameraControl may sit on the camera itself, on its parent
+   * pivot, or on the standalone object named "CameraControl" */
+  void *cc = u4_real_getcomp(go, u4_mono_strnew(dom, "CameraControl"));
+  if (!cc && u4_real_gogettr && u4_get_parent) {
+    void *tr = u4_real_gogettr(go);
+    void *pg = tr ? u4_real_intgo(u4_get_parent(tr)) : NULL;
+    if (pg) cc = u4_real_getcomp(pg, u4_mono_strnew(dom, "CameraControl"));
+  }
+  if (!cc && u4_real_gofind) {
+    void *ccgo = u4_real_gofind(u4_mono_strnew(dom, "CameraControl"));
+    if (ccgo) cc = u4_real_getcomp(ccgo, u4_mono_strnew(dom, "CameraControl"));
+  }
+  if (cc && u4_effect_enabled(cc)) {
+    *out = cc;
+    *kind = 2;
+  }
+}
+
+static int on_dpad_camera(int hat_x, int hat_y, float dt) {
+  cam_cfg_load();
+  if (!cam_cfg.on)
+    return 0;
+  if (!u4_main_camera || !u4_real_intgo || !u4_effect_enabled ||
+      !u4_real_getcomp || !u4_mono_domget || !u4_mono_strnew)
+    return 0;
+  void *cam = u4_main_camera();
+  void *go = cam ? u4_real_intgo(cam) : NULL;
+  if (!go) return 0;
+  static void *cached_cam, *controller;
+  static int cached_kind, age;
+  if (cam != cached_cam || ++age > 60) {
+    void *found = NULL;
+    int kind = 0;
+    cam_controller_probe(&found, &kind);
+    if (found != controller || kind != cached_kind) {
+      if (found)
+        fprintf(stderr, "[CAM] %s hooked (cam=%p)\n",
+                kind == 1 ? "OrbitCam" : "CameraControl", cam);
+      controller = found;
+      cached_kind = kind;
+    }
+    cached_cam = cam;
+    age = 0;
+  }
+  /* still return 1 while the cached controller is alive but idle: the
+   * D-pad belongs to the camera for the whole scene, not per press */
+  if (!controller || !u4_effect_enabled(controller))
+    return 0;
+  if (cached_kind == 1) {
+    /* OrbitCam: steer the public fields; its LateUpdate applies damping
+     * + clamping + wall collision natively */
+    u4_input_set_cam_keys(0, 0, 0.0f);
+    if (hat_x) {
+      float rot = u4_mono_get_float(controller, "Rotation", 0.0f);
+      float mn = u4_mono_get_float(controller, "MinRotation", 0.0f);
+      float mx = u4_mono_get_float(controller, "MaxRotation", 0.0f);
+      u4_mono_set_float(controller, "Rotation",
+                        u4_cam_orbit_step(rot, (float)hat_x * cam_cfg.speed * dt,
+                                          mn, mx, 1));
+    }
+    if (hat_y) {
+      if (cam_cfg.vertical_tilt) {
+        float tilt = u4_mono_get_float(controller, "Tilt", 0.0f);
+        float mn = u4_mono_get_float(controller, "MinTilt", 0.0f);
+        float mx = u4_mono_get_float(controller, "MaxTilt", 0.0f);
+        u4_mono_set_float(controller, "Tilt",
+                          u4_cam_clamp_step(tilt,
+                                            -(float)hat_y * cam_cfg.speed * 0.5f * dt,
+                                            mn, mx, 10.0f, 80.0f));
+      } else {
+        float dist = u4_mono_get_float(controller, "Distance", 10.0f);
+        float mn = u4_mono_get_float(controller, "MinDistance", 0.0f);
+        float mx = u4_mono_get_float(controller, "MaxDistance", 0.0f);
+        u4_mono_set_float(controller, "Distance",
+                          u4_cam_clamp_step(dist,
+                                            (float)hat_y * cam_cfg.zoom_speed * dt,
+                                            mn, mx, 4.0f, 40.0f));
+      }
+    }
+    static int logged, last_dir;
+    int dir = (hat_x << 8) | (hat_y & 0xff);
+    if (dir != last_dir) { /* fresh press direction gets fresh logs */
+      logged = 0;
+      last_dir = dir;
+    }
+    if ((hat_x || hat_y) && logged++ < 8)
+      fprintf(stderr, "[CAM] OrbitCam rot=%.1f dist=%.1f tilt=%.1f\n",
+              (double)u4_mono_get_float(controller, "Rotation", 0.0f),
+              (double)u4_mono_get_float(controller, "Distance", 0.0f),
+              (double)u4_mono_get_float(controller, "Tilt", 0.0f));
+    return 1;
+  }
+  /* CameraControl: enable its key/wheel flags once per instance and let
+   * its own Update() do the steering (Q=113 left, E=101 right; Up gives
+   * positive scroll = zoom in, Down negative = zoom out) */
+  static void *cc_hooked;
+  static int cc_flags;
+  if (cc_hooked != controller) {
+    cc_hooked = controller;
+    cc_flags = u4_mono_set_bool(controller, "enableKeyRotate", 1) +
+               u4_mono_set_bool(controller, "enableMouseWheelZoom", 1);
+    if (cc_flags)
+      fprintf(stderr, "[CAM] CameraControl flags hooked (%d/2)\n", cc_flags);
+  }
+  if (!cc_flags) return 0;
+  u4_input_set_cam_keys(hat_x < 0 ? 113 : 0, hat_x > 0 ? 101 : 0,
+                        hat_y ? -(float)hat_y * 0.5f : 0.0f);
+  return 1;
+}
+
 /* ---------------- the plugin ---------------- */
 const u4_plugin_t u4_plugin_impl = {
     .name = "xkfyz (Tale of Wuxia)",
@@ -341,4 +507,5 @@ const u4_plugin_t u4_plugin_impl = {
     .menu_message = menu_message,
     .on_cancel_press = on_cancel_press,
     .on_cancel_main = on_cancel_main,
+    .on_dpad_camera = on_dpad_camera,
 };

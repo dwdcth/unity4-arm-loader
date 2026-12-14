@@ -87,7 +87,8 @@ Optional performance add-ons (each is a fallback-safe no-op when absent):
 
 | Input | Action |
 |---|---|
-| Left stick / D-pad | Move virtual cursor; in town scenes (walk mode) the left stick walks the character via the on-screen joystick |
+| Left stick | Move virtual cursor; in town scenes (walk mode) walks the character via the on-screen joystick |
+| D-pad | Camera control in 3D scenes (rotate + zoom/tilt in town/world, disable via `[input] dpad_camera`); in 2D/UI scenes moves the cursor like the left stick |
 | Right stick | Move the cursor (fast pointer) |
 | A (east) | Click / confirm (virtual touch at the cursor) |
 | B (south) | Cancel — injects Esc for battle targeting and closes the topmost open modal panel (settings, save/load, character, bag, quest, skills, shop, etc.) |
@@ -100,8 +101,9 @@ Optional performance add-ons (each is a fallback-safe no-op when absent):
 | SELECT + START | Exit the game (hold SELECT ≥80 ms + press START, or hold both ≥280 ms in any order) |
 | L/R shoulder + ESC (keyboard) | Exit (frontend fallback) |
 
-START's menu and B's Esc injection are game-plugin behavior
-(`plugin_xkfyz.c`); remap them there for a different layout.
+START's menu, B's Esc injection and the D-pad camera control are
+game-plugin behavior (`plugin_xkfyz.c`); remap them there for a
+different layout.
 
 ## 5. Measured performance (X35S, 640×480, defaults from game.ini)
 

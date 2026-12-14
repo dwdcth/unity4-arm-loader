@@ -65,13 +65,14 @@ $(BUILD)/u4loader: $(RUNTIME_SRC) runtime/plugin_default.c
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^ $(LDLIBS)
 	@echo "BUILD OK -> $$(file $@ | cut -d, -f1-2)"
 
-$(BUILD)/xkfyz_loader: $(RUNTIME_SRC) examples/xkfyz/plugin_xkfyz.c
+$(BUILD)/xkfyz_loader: $(RUNTIME_SRC) examples/xkfyz/plugin_xkfyz.c examples/xkfyz/dpad_cam.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(INCLUDES) -Iexamples/xkfyz -o $@ $^ $(LDLIBS)
 	@echo "BUILD OK -> $$(file $@ | cut -d, -f1-2)"
 
 # ---- host unit tests (no SDL / no ARM asm needed for these units) ----
 TESTS := $(BUILD)/config_test $(BUILD)/fx_gate_test $(BUILD)/pad_input_test \
+         $(BUILD)/dpad_cam_test \
          $(BUILD)/softfp_classify_test $(BUILD)/lvltime_test $(BUILD)/partsim_test \
          $(BUILD)/cpuinfo_test $(BUILD)/touch_test $(BUILD)/paths_test \
          $(BUILD)/collider_cache_test
@@ -102,6 +103,10 @@ $(BUILD)/fx_gate_test: tests/fx_gate_test.c runtime/unity/fx_gate.c runtime/conf
 $(BUILD)/pad_input_test: tests/pad_input_test.c runtime/platform/pad_frame.c
 	@mkdir -p $(BUILD)
 	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/platform -Iruntime/include -o $@ $^
+
+$(BUILD)/dpad_cam_test: tests/dpad_cam_test.c examples/xkfyz/dpad_cam.c runtime/platform/pad_frame.c
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -D_GNU_SOURCE -O2 -Iexamples/xkfyz -Iruntime/platform -Iruntime/include -o $@ $^ -lm
 
 $(BUILD)/softfp_classify_test: tests/softfp_classify_test.c
 	@mkdir -p $(BUILD)

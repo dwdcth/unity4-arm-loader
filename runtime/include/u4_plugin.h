@@ -89,6 +89,16 @@ typedef struct u4_plugin {
    * UI modals and close only the topmost one via SendMessage.
    * (Unity/Mono thread) */
   void (*on_cancel_main)(void);
+
+  /* Main-thread D-pad camera hook: called once per frame inside Unity's
+   * main-thread input poll with raw D-pad axes (hat_x: -1 left/+1 right,
+   * hat_y: -1 up/+1 down) and frame dt in seconds (clamped 0.001..0.1).
+   * Return 1 when an active 3D camera controller owns the D-pad (the
+   * runtime then suppresses D-pad cursor/walk movement so left stick
+   * walks, right stick moves cursor, and D-pad controls the camera).
+   * Return 0 when no 3D camera is active or the feature is disabled.
+   * (Unity/Mono thread) */
+  int (*on_dpad_camera)(int hat_x, int hat_y, float dt);
 } u4_plugin_t;
 
 /* The plugin instance. Weak definition in plugin_default.c (all-NULL);

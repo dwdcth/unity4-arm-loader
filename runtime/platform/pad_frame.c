@@ -55,6 +55,33 @@ int u4_pad_mouse(const U4PadFrame *frame, int button) {
   return U4_IDLE;
 }
 
+/* Cursor mix for the pad thread's 8 ms tick. The dpad feeds the cursor
+ * only when neither walk mode nor the dpad-camera plugin owns it: in walk
+ * mode the cursor tracks the right stick alone, under dpad-camera it
+ * follows left + boosted right stick. Pure so it builds/tests anywhere
+ * alongside the phase machine. */
+void u4_pad_cursor_mix(int walk, int cam, int hat_x, int hat_y, float lx,
+                       float ly, float rx, float ry, float *ox, float *oy) {
+  if (walk) {
+    *ox = 1.6f * rx;
+    *oy = 1.6f * ry;
+    return;
+  }
+  if (cam) {
+    *ox = lx + 1.6f * rx;
+    *oy = ly + 1.6f * ry;
+    return;
+  }
+  *ox = hat_x ? (float)hat_x : lx + 1.6f * rx;
+  *oy = hat_y ? (float)hat_y : ly + 1.6f * ry;
+}
+
+/* Walk-drag source axis: the left stick always feeds the synthesized
+ * joystick drag; the dpad joins in only when the camera does not own it. */
+float u4_walk_axis(float stick, int hat, int cam) {
+  return cam ? stick : stick + (float)hat;
+}
+
 int u4_pad_key(const U4PadFrame *frame, int keycode) {
   /* Unity KeyCode.Mouse0 through Mouse6 share the mouse button phases. */
   if (keycode >= 323 && keycode <= 329) return u4_pad_mouse(frame, keycode - 323);

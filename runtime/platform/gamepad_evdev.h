@@ -33,6 +33,13 @@ void u4_pad_next_frame(U4PadFrame *frame, U4PadState pad);
 int u4_pad_mouse(const U4PadFrame *frame, int button);
 int u4_pad_key(const U4PadFrame *frame, int keycode);
 
+/* Cursor mix / walk-axis policy (host-testable, pad_frame.c): the dpad
+ * feeds the cursor only when neither walk mode nor the dpad-camera owns
+ * it; the walk drag comes from the left stick alone under dpad-camera. */
+void u4_pad_cursor_mix(int walk, int cam, int hat_x, int hat_y, float lx,
+                       float ly, float rx, float ry, float *ox, float *oy);
+float u4_walk_axis(float stick, int hat, int cam);
+
 /* SELECT+START combo detector (called once per 8ms evdev sample tick):
  *   - SELECT held > 10 ticks (~80ms) then START pressed -> U4_COMBO_EXIT
  *   - SELECT and START both held >= 35 ticks (~280ms), any order -> U4_COMBO_EXIT
@@ -51,5 +58,11 @@ int u4_pad_combo_tick(U4PadCombo *combo, int select_down, int start_down);
  * joystick owns the touch channel (walk mode); the pad then routes the
  * right stick alone to the cursor. gamepad_evdev only reads it. */
 extern int u4_walk_now;
+
+/* unity_main's main-thread input poll owns this: 1 = a plugin-detected 3D
+ * camera controller owns the D-pad this frame; the pad then keeps the
+ * hat out of the cursor mix (left stick walks / right stick moves the
+ * cursor). gamepad_evdev only reads it. */
+extern volatile int u4_dpad_cam_active;
 
 #endif

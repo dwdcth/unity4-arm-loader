@@ -91,6 +91,10 @@ ints, floats, comma lists.
 | `touchscreen` | `1` | physical touchscreen support (evdev multi-touch `ABS_MT_POSITION_X/Y` + `BTN_TOUCH`, or single-touch `ABS_X/Y` + `BTN_TOUCH`; MT-B slot/tracking-ID hygiene keeps a second finger off the pointer). While a finger is down the touchscreen owns the unified touch channel at top priority (driving both the `Input` icalls and `nativeInjectEvent` MotionEvents); the pad cursor / A-click freeze and resume cleanly after release. No-op (zero cost) on pad-only devices |
 | `touch_swap_xy` | `0` | touchscreen axis swap (portrait panels mounted landscape) |
 | `touch_invert_x` / `touch_invert_y` | `0` / `0` | touchscreen X / Y axis inversion |
+| `dpad_camera` | `1` | D-pad camera control in 3D scenes: town/world drives the game's `OrbitCam` `Rotation`/`Distance`/`Tilt` public fields directly (its LateUpdate applies damping/clamping/wall collision natively); battle enables the game `CameraControl`'s own `enableKeyRotate`/`enableMouseWheelZoom` and injects KeyCode Q/E + Mouse ScrollWheel. While a camera owns the D-pad: left stick walks, right stick moves the cursor, D-pad controls the camera; 2D/UI scenes (no 3D camera controller) fall back to normal D-pad behavior. `0` disables completely |
+| `dpad_camera_speed` | `90` | horizontal yaw rotation speed in degrees/sec (clamped 10..360) |
+| `dpad_camera_vertical` | `zoom` | what D-pad Up/Down does: `zoom` = camera distance (`OrbitCam.Distance` / battle scroll zoom); `tilt` = pitch on `OrbitCam` (half the yaw speed; battle has no tilt and still zooms) |
+| `dpad_camera_zoom_speed` | `12` | zoom speed in world units/sec for `OrbitCam.Distance` (clamped 1..60) |
 
 ## [mono]
 
@@ -136,6 +140,10 @@ Injection files (frame-pump consumed, created by you or scripts):
 - `/dev/shm/u4_key` — `"<keycode>"` fires a key press.
 - `/dev/shm/u4_msg` — `"GameObject|Method"` calls a C# handler via
   UnitySendMessage.
+- `/dev/shm/u4_dpad` — `"<hx> <hy> <frames>"` (e.g. `"1 0 20"` = D-pad
+  right for 20 frames) overrides the physical D-pad for N frames inside
+  the main-thread input poll; used to verify D-pad camera control
+  automatically.
 - `touch /dev/shm/u4_shot` — dumps the backbuffer to
   `/dev/shm/u4_shot.raw` + `.txt`.
 
@@ -143,7 +151,7 @@ Injection files (frame-pump consumed, created by you or scripts):
 
 | Input | Action |
 |---|---|
-| Left stick / dpad | cursor (or walk-drag in walk mode) |
+| Left stick / D-pad | cursor (or walk-drag in walk mode); with `[input] dpad_camera` on, the D-pad controls the camera in 3D scenes and the left stick walks alone |
 | Right stick | cursor (fast, 1.6×) |
 | A (east) / R2 | click (virtual touch) |
 | B (south) | cancel (plugin may inject Esc/close-modals) |
