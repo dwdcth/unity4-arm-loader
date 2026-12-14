@@ -629,10 +629,17 @@ static int ipc_send_frame(struct ipc_slot *s, unsigned seq) {
   if (B.fence_ext && G.eglCreateSyncKHR && G.eglDupNativeFenceFDANDROID) {
     void *sync = G.eglCreateSyncKHR(B.edpy, U4_EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
     if (sync) {
+      /* EGL_ANDROID_native_fence_sync order: a sync born without an fd gets
+       * its fence inserted at the NEXT flush — glFlush() here is what makes
+       * it bracket every draw submitted so far; only then may the fd be
+       * dup'ed out. */
+      glFlush();
       fence = G.eglDupNativeFenceFDANDROID(B.edpy, sync);
       G.eglDestroySyncKHR(B.edpy, sync);
     }
   }
+  if (fence < 0)
+    glFinish(); /* fence unavailable: drain the GPU before the host reads */
   u4_dmabuf_frame_msg_t msg;
   memset(&msg, 0, sizeof msg);
   memcpy(msg.magic, "U4DB", 4);
@@ -666,14 +673,12 @@ static int ipc_send_frame(struct ipc_slot *s, unsigned seq) {
 
 static void ipc_present(void) {
   struct ipc_slot *s = &B.ring[B.cur];
-  /* Without native fences, drain the GPU before the host can touch the
-   * buffer; with them, the fence fd rides along with the frame. */
-  if (!B.fence_ext)
-    glFinish();
-  else
-    glFlush();
-  ipc_send_frame(s, B.seq++);
+  ipc_send_frame(s, B.seq++); /* flush/fence happens inside, before sendmsg */
   B.cur = (B.cur + 1) % U4_IPC_RING;
+  /* Aim rendering at the fresh slot right away: a scene/renderer that
+   * starts drawing without rebinding framebuffer 0 first would otherwise
+   * keep landing in the BO just handed to the host. */
+  glBindFramebuffer(GL_FRAMEBUFFER, B.ring[B.cur].fbo);
 }
 
 /* Import one GBM BO as EGLImage + GLES2 texture + color FBO. Cleans up

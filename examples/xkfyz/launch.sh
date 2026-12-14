@@ -8,8 +8,32 @@
 # inside a private mount namespace (unshare -m --propagation private) so
 # nothing leaks on exit; otherwise it falls back to loose assets/.
 set -u
-GAMEDIR="${1:-$(dirname "$0")}"
+
+# Parse the whole argv before touching the filesystem: display flags and the
+# game dir share one command line (frontends pass the dir as $1, humans pass
+# --backend=... alongside or after it).
+#
+# Display backend selection (see [display] in game.ini):
+#   --backend=<auto|dmabuf|kmsdrm|wayland|x11|sdl2>  forces the chain start
+#   --strict-backend                                  disables the fallback
+# Without these the game.ini [display] keys (or U4_VIDEO_BACKEND) rule.
+# The game dir is the first argument not starting with "--"; later
+# positionals and unknown flags are ignored.
+GAMEDIR=""
+BACKEND=""
+STRICT=""
+for a in "$@"; do
+  case "$a" in
+    --backend=*) BACKEND="${a#--backend=}" ;;
+    --strict-backend) STRICT=1 ;;
+    --*) ;; # reserved for future flags
+    *) [ -n "$GAMEDIR" ] || GAMEDIR="$a" ;;
+  esac
+done
+GAMEDIR="${GAMEDIR:-$(dirname "$0")}"
 cd "$GAMEDIR" || exit 1
+[ -n "$BACKEND" ] && export U4_VIDEO_BACKEND="$BACKEND"
+[ -n "$STRICT" ] && export U4_VIDEO_STRICT=1
 
 export HOME=${HOME:-/storage}
 export SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-pulseaudio}
@@ -19,21 +43,6 @@ export U4_SKIP_ONCREATE=${U4_SKIP_ONCREATE:-1}
 # Optional save-data isolation (see [paths] in game.ini): export
 # U4_SAVE_DIR=/storage/saves/xkfyz to redirect all game writes there
 # instead of the game dir.
-
-# Display backend selection (see [display] in game.ini):
-#   --backend=<auto|dmabuf|kmsdrm|wayland|x11|sdl2>  forces the chain start
-#   --strict-backend                                  disables the fallback
-# Without these the game.ini [display] keys (or U4_VIDEO_BACKEND) rule.
-BACKEND=""
-STRICT=""
-for a in "$@"; do
-  case "$a" in
-    --backend=*) BACKEND="${a#--backend=}" ;;
-    --strict-backend) STRICT=1 ;;
-  esac
-done
-[ -n "$BACKEND" ] && export U4_VIDEO_BACKEND="$BACKEND"
-[ -n "$STRICT" ] && export U4_VIDEO_STRICT=1
 
 # Prefer data-aot.sqsh (includes precompiled AOT images) over data.sqsh.
 SQSH=""
