@@ -55,6 +55,7 @@
 #include "android_shim.h"
 #include "fmod_sdl_audio.h"
 #include "gamepad_evdev.h"
+#include "touchscreen_evdev.h"
 #include "egl_shim.h"
 #include "error.h"
 #include "jni_base.h"
@@ -1640,7 +1641,17 @@ static void *u4_render_thread(void *unused) {
        * flight — the tap only owns the touch channel below and must never
        * disturb B/skill button state or steal a gamepad drag. */
       U4PadState pad_snap = u4_pad_snapshot();
-      if (tap_hold > 0) {
+      /* physical touchscreen: highest-priority touch-channel owner. The
+       * edge FSM freezes the pad's CLICK exactly like a tap does while a
+       * finger is down, so a pad press mid-touch replays as a clean BEGAN
+       * after release instead of fighting for the channel. */
+      U4TouchState touch_snap = u4_touch_snapshot();
+      static U4TouchFsm touch_fsm;
+      float touch_dx = 0, touch_dy = 0;
+      int tphase = u4_touch_fsm_step(&touch_fsm, &touch_snap, &touch_dx,
+                                     &touch_dy);
+      int touch_active = tphase == U4_BEGAN || tphase == U4_HELD;
+      if (tap_hold > 0 || touch_active) {
         /* freeze the physical CLICK while a tap owns the touch channel —
          * hide its down level and leave its press edge pending, so a pad
          * press/release mid-tap replays as a proper BEGAN once the tap
@@ -1664,7 +1675,7 @@ static void *u4_render_thread(void *unused) {
               fprintf(stderr, "[PAD] %s @%.0f,%.0f\n", u4_pad_names[i],
                       g_frame.x, g_frame.y);
       }
-      if (tap_hold == 0) {
+      if (tap_hold == 0 && !touch_active) {
         /* the touch channel's driver priority is A-click > dpad/left-
          * stick walk. In walk mode (plugin-confirmed virtual joystick
          * scene) the pad's left stick and dpad synthesize the joystick
@@ -1672,7 +1683,7 @@ static void *u4_render_thread(void *unused) {
          * tracks the right stick alone (see gamepad_evdev.c). A click or
          * a landing tap file preempts the drag: one ENDED frame first,
          * then the click BEGAN is re-emitted so the press edge is never
-         * lost. */
+         * lost. (A physical touch preempts everything — see below.) */
         static int walk_on = 0, click_pending = 0, walk_cfg = 0;
         static float jx = 83.f, jy = 73.f, jr = 40.f;
         if (!walk_cfg) {
@@ -1737,6 +1748,36 @@ static void *u4_render_thread(void *unused) {
           u4_vi_dx = u4_vi_dy = 0;
         }
       }
+      if (tphase != U4_IDLE) {
+        /* Physical touch drives BOTH input surfaces, mirroring the tap
+         * pump's proven conventions: the icall channel (GetTouch /
+         * mousePosition / Mouse0) gets the framebuffer->bottom flip the
+         * pad-click path uses, and the Java-Activity MotionEvent gets
+         * the raw top-left coordinates + DOWN/MOVE/UP edges. STRICT
+         * single-frame edges; the pad resumes (cursor + pending CLICK
+         * replay) the frame after ENDED. */
+        u4_vi_state = tphase;
+        u4_vi_x = touch_snap.x;
+        u4_vi_y = sonic_screen_h - 1 - touch_snap.y;
+        u4_vi_map(touch_dx, -touch_dy, &u4_vi_dx, &u4_vi_dy);
+        if (s_inject && me_obj) {
+          u4_me_x = touch_snap.x;
+          u4_me_y = touch_snap.y;
+          if (tphase == U4_BEGAN) {
+            u4_me_action = 0; /* ACTION_DOWN */
+            u4_me_down_time = u4_monotonic_ms();
+            if (s_focus) s_focus(s_env, s_thiz, 1);
+          } else {
+            u4_me_action = tphase == U4_HELD ? 2 /* MOVE */ : 1 /* UP */;
+          }
+          unsigned char ir = s_inject(s_env, s_thiz, me_obj);
+          (void)ir;
+          static int tlog = 0;
+          if (tlog++ < 24)
+            fprintf(stderr, "[touch] phase=%d (%.0f,%.0f) inject=%d\n",
+                    tphase, touch_snap.x, touch_snap.y, ir);
+        }
+      }
       if (s_inject && me_obj) {
         /* UnitySendMessage channel — echo "Obj|Method" > /dev/shm/u4_msg
          * calls any C# handler directly (NGUI OnClick etc.). */
@@ -1777,12 +1818,12 @@ static void *u4_render_thread(void *unused) {
           unsigned char ir = s_inject(s_env, s_thiz, me_obj);
           if (tap_hold == 1) fprintf(stderr, "[tap-inject] UP -> ret=%d\n", ir);
           tap_hold--;
-        } else if (g_frame.phase[U4_CLICK] == U4_IDLE) {
+        } else if (g_frame.phase[U4_CLICK] == U4_IDLE && tphase == U4_IDLE) {
           /* do NOT touch u4_vi_state here — the gamepad state machine
            * above owns it when no tap is in flight. Pick the file up only
-           * when the physical CLICK is fully idle — drag and release
-           * frames leave it in place so the tap can't steal the touch
-           * channel's coordinates mid-click. */
+           * when the physical CLICK is fully idle (and no finger is on
+           * the panel) — drag and release frames leave it in place so the
+           * tap can't steal the touch channel's coordinates mid-click. */
           FILE *tf = fopen("/dev/shm/u4_tap", "r");
           if (tf) {
             float xx = 0, yy = 0;
@@ -2105,6 +2146,7 @@ int main(int argc, char **argv) {
   s_pause = (void (*)(void *, void *))jni_shim_find_native("nativePause");
   s_done = (void (*)(void *, void *))jni_shim_find_native("nativeDone");
   u4_pad_start(sonic_screen_w, sonic_screen_h);
+  u4_touch_start(sonic_screen_w, sonic_screen_h);
   pthread_t render_thread;
   pthread_create(&render_thread, NULL, u4_render_thread, NULL);
   {

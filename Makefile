@@ -38,6 +38,7 @@ RUNTIME_SRC := \
     runtime/platform/opensles_shim.c \
     runtime/platform/fmod_sdl_audio.c \
     runtime/platform/gamepad_evdev.c \
+    runtime/platform/touchscreen_evdev.c \
     runtime/platform/pad_frame.c \
     runtime/platform/hud_es2.c \
     runtime/platform/gl_hooks.c \
@@ -70,7 +71,7 @@ $(BUILD)/xkfyz_loader: $(RUNTIME_SRC) examples/xkfyz/plugin_xkfyz.c
 # ---- host unit tests (no SDL / no ARM asm needed for these units) ----
 TESTS := $(BUILD)/config_test $(BUILD)/fx_gate_test $(BUILD)/pad_input_test \
          $(BUILD)/softfp_classify_test $(BUILD)/lvltime_test $(BUILD)/partsim_test \
-         $(BUILD)/cpuinfo_test
+         $(BUILD)/cpuinfo_test $(BUILD)/touch_test
 
 test: $(TESTS)
 	./tests/run_tests.sh
@@ -78,6 +79,10 @@ test: $(TESTS)
 $(BUILD)/cpuinfo_test: tests/cpuinfo_test.c runtime/core/cpuinfo_shim.c runtime/config/u4_config.c
 	@mkdir -p $(BUILD)
 	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/core -Iruntime/config -o $@ tests/cpuinfo_test.c runtime/core/cpuinfo_shim.c runtime/config/u4_config.c
+
+$(BUILD)/touch_test: tests/touch_test.c runtime/platform/touchscreen_evdev.c runtime/config/u4_config.c
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/platform -Iruntime/config -o $@ $^ -lm
 
 $(BUILD)/config_test: tests/config_test.c runtime/config/u4_config.c
 	@mkdir -p $(BUILD)
