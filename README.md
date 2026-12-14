@@ -55,11 +55,15 @@ make generic          # universal loader -> build/u4loader
 make example-xkfyz    # + game plugin   -> build/xkfyz_loader
 make test             # host unit tests
 make audit            # publish-leak scan (must be 0 findings)
+
+# 3. package your own Tale of Wuxia APK into a SquashFS handheld directory
+./examples/xkfyz/pack_from_apk.sh /path/to/your.apk ./game-dist
 ```
 
-Bring-your-own-game setup for the example lives in
-`examples/xkfyz/README.md`; porting a different game:
-`docs/PORTING-GUIDE.md`.
+Copy `./game-dist/` to your handheld and run `./launch.sh` (automatically
+mounts `data.sqsh` in a private namespace, or falls back to loose `assets/`).
+Full setup instructions live in `examples/xkfyz/README.md`; porting a
+different game: `docs/PORTING-GUIDE.md`.
 
 ## Measured performance (Powkiddy X35S, 640×480, defaults)
 

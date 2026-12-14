@@ -28,35 +28,57 @@ From the repository root:
 make example-xkfyz        # -> build/xkfyz_loader (ARM32 binary)
 ```
 
-## 3. Prepare the game directory
+## 3. Prepare the game directory (recommended: one-command SquashFS packager)
 
-Create a game dir (e.g. `/storage/roms/ports/xkfyz/`) containing:
-
-```
-xkfyz_loader            # from make example-xkfyz
-game.ini                # copy from examples/xkfyz/game.ini
-launch.sh               # copy from examples/xkfyz/launch.sh
-game_core.apk           # YOUR copy of the APK (renamed; see [game] apk)
-lib/armeabi-v7a/        # libmono.so, libunity.so, libmain.so from the APK
-assets/                 # extracted APK assets/ (bin/Data, ...)
-```
-
-Extraction sketch (from your own APK):
+Run the packager against **your own** APK (requires `python3`, `unzip`,
+and `mksquashfs`; the original APK is preserved untouched):
 
 ```sh
-unzip -o game_core.apk 'lib/armeabi-v7a/*' 'assets/*' -d /storage/roms/ports/xkfyz/
-# keep assets/bin/Data/Managed readable; see PORTING-GUIDE for details
+./examples/xkfyz/pack_from_apk.sh /path/to/your-xkfyz.apk ./xkfyz-dist
+```
+
+This builds `build/xkfyz_loader` (if not built yet), creates an
+MT-enabled `game_core.apk`, extracts `lib/armeabi-v7a/{libunity,libmono,libmain}.so`,
+packs all ~16,500 `assets/bin/Data/` files (with the MT-enabled `mainData`)
+into a single LZ4-compressed SquashFS image (`data.sqsh`), leaves an empty
+`assets/bin/Data/` mountpoint with writable `assets/Config/` outside the
+image, and copies `xkfyz_loader`, `game.ini`, and `launch.sh`:
+
+```
+xkfyz-dist/
+  xkfyz_loader            # from make example-xkfyz
+  game.ini                # copy from examples/xkfyz/game.ini
+  launch.sh               # auto-mounts data.sqsh in a private namespace
+  game_core.apk           # MT-enabled APK (original APK preserved)
+  data.sqsh               # LZ4 SquashFS of assets/bin/Data/
+  lib/armeabi-v7a/        # libmono.so, libunity.so, libmain.so
+  assets/bin/Data/        # empty mountpoint for data.sqsh
+  assets/Config/          # writable config / saves outside the image
+```
+
+Copy `xkfyz-dist/` to your handheld (e.g. `/storage/roms/ports/xkfyz/`)
+and run `./launch.sh`. When `data.sqsh` is present, `launch.sh` mounts it
+read-only inside `unshare -m --propagation private` (and bind-mounts
+`maptalk-fast.so` if present) so nothing leaks into the host namespace on
+exit; if `data.sqsh` is absent, `launch.sh` cleanly falls back to loose
+`assets/bin/Data/` files.
+
+Manual loose-file fallback (if you prefer not to use SquashFS):
+
+```sh
+python3 tools/enable_threaded_rendering.py /path/to/your-xkfyz.apk /storage/roms/ports/xkfyz/game_core.apk
+unzip -o /storage/roms/ports/xkfyz/game_core.apk 'lib/armeabi-v7a/*' 'assets/*' -d /storage/roms/ports/xkfyz/
 ```
 
 Optional performance add-ons (each is a fallback-safe no-op when absent):
 
-- `data-aot.sqsh` — SquashFS image of `assets/bin/Data` mounted
-  read-only (verify with `tools/sqsh_pack_verify.sh`).
 - `UnityEngine.dll.so`, `Assembly-CSharp-firstpass.dll.so` — AOT images
   built with `./xkfyz_loader . --aot-assembly <dll>` (needs
   `[mono] aot_extra = 1`, the default).
 - `maptalk-fast.so` — dialog accelerator, see `patches/README.md`
   (scene entry 6.2 s → 1.5 s).
+- `tools/sqsh_pack_verify.sh` — on-device integrity verifier when
+  migrating an existing loose-file install to SquashFS.
 
 ## 4. Controls (X35S layout)
 
@@ -65,14 +87,14 @@ Optional performance add-ons (each is a fallback-safe no-op when absent):
 | Left stick / D-pad | Move virtual cursor; in town scenes (walk mode) the left stick walks the character via the on-screen joystick |
 | Right stick | Move the cursor (fast pointer) |
 | A (east) | Click / confirm (virtual touch at the cursor) |
-| B (south) | Cancel — also injects Esc for battle targeting and closes modal panels |
+| B (south) | Cancel — injects Esc for battle targeting and closes the topmost open modal panel (settings, save/load, character, bag, quest, skills, shop, etc.) |
 | X / Y (north/west) | Skill shortcuts (in-game skill panel mapping) |
 | L1 / R1 | Next / tab |
 | L2 | Hold to slow the cursor for small UI targets |
 | R2 | Alternative confirm (thumb-free clicks) |
 | R3 (right stick press) | Recenter the cursor |
 | START | Open the in-game settings/save panel (guide overlay is hidden first) |
-| SELECT (held) + START | Exit the game |
+| SELECT + START | Exit the game (hold SELECT ≥80 ms + press START, or hold both ≥280 ms in any order) |
 | L/R shoulder + ESC (keyboard) | Exit (frontend fallback) |
 
 START's menu and B's Esc injection are game-plugin behavior
