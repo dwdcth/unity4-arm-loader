@@ -431,6 +431,8 @@ static uint32_t (*u4_cam_getfarcp)(void *);         /* Camera::get_farClipPlane 
 static void (*u4_qs_setlod)(uint32_t);             /* QualitySettings::set_lodBias (softfp) */
 static void (*u4_cam_setocc)(void *, int);         /* Camera::set_useOcclusionCulling */
 static int (*u4_cam_getocc)(void *);               /* Camera::get_useOcclusionCulling */
+static void (*u4_audio_setrate)(int);              /* AudioSettings::set_outputSampleRate */
+static int (*u4_audio_getrate)(void);              /* AudioSettings::get_outputSampleRate */
 static volatile sig_atomic_t last_level = -1;
 
 /* Disable every component named in [fx] disable_components on one
@@ -542,6 +544,21 @@ static void u4_opening_effects(void) {
   if (!checks) {
     if (u4_target_rate)
       u4_target_rate((int)u4_config_int("timing", "target_fps", 60));
+    /* [audio] sample_rate: 0 keeps the engine default; a value in
+     * 8000..48000 lowers FMOD's mixing rate (half the DSP cost at
+     * 22050/24000 on small handheld speakers). Only re-applied when
+     * the live rate differs, so an already-matching engine is never
+     * reset mid-game. */
+    if (u4_audio_setrate && u4_audio_getrate) {
+      long rate = u4_config_int("audio", "sample_rate", 0);
+      if (rate >= 8000 && rate <= 48000) {
+        int cur = u4_audio_getrate();
+        if (cur != (int)rate) {
+          u4_audio_setrate((int)rate);
+          fprintf(stderr, "[audio] outputSampleRate %d -> %ld\n", cur, rate);
+        }
+      }
+    }
     void *cam = u4_main_camera();
     if (u4_real_objname && cam) {
       char name[64];
@@ -1015,6 +1032,12 @@ static void u4_add_icall(const char *name, void *fn) {
     } else if (!strcmp(name, "UnityEngine.Camera::get_useOcclusionCulling") &&
                !u4_cam_getocc) {
       u4_cam_getocc = (int (*)(void *))fn;
+    } else if (!strcmp(name, "UnityEngine.AudioSettings::set_outputSampleRate") &&
+               !u4_audio_setrate) {
+      u4_audio_setrate = (void (*)(int))fn;
+    } else if (!strcmp(name, "UnityEngine.AudioSettings::get_outputSampleRate") &&
+               !u4_audio_getrate) {
+      u4_audio_getrate = (int (*)(void))fn;
     } else if (!strcmp(name, "UnityEngine.Object::FindObjectsOfType") &&
                !u4_findobjsof) {
       u4_findobjsof = (void *(*)(void *))fn;
