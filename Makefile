@@ -46,6 +46,7 @@ RUNTIME_SRC := \
     runtime/unity/unity_main.c \
     runtime/unity/jni_base.c \
     runtime/unity/mesh_cache.c \
+    runtime/unity/collider_cache.c \
     runtime/unity/fx_gate.c \
     runtime/unity/lvltime.c \
     runtime/unity/partsim.c \
@@ -72,7 +73,8 @@ $(BUILD)/xkfyz_loader: $(RUNTIME_SRC) examples/xkfyz/plugin_xkfyz.c
 # ---- host unit tests (no SDL / no ARM asm needed for these units) ----
 TESTS := $(BUILD)/config_test $(BUILD)/fx_gate_test $(BUILD)/pad_input_test \
          $(BUILD)/softfp_classify_test $(BUILD)/lvltime_test $(BUILD)/partsim_test \
-         $(BUILD)/cpuinfo_test $(BUILD)/touch_test $(BUILD)/paths_test
+         $(BUILD)/cpuinfo_test $(BUILD)/touch_test $(BUILD)/paths_test \
+         $(BUILD)/collider_cache_test
 
 test: $(TESTS)
 	./tests/run_tests.sh
@@ -112,6 +114,10 @@ $(BUILD)/lvltime_test: tests/lvltime_test.c runtime/unity/lvltime.c
 $(BUILD)/partsim_test: tests/partsim_test.c runtime/unity/partsim.c
 	@mkdir -p $(BUILD)
 	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/unity -o $@ $^
+
+$(BUILD)/collider_cache_test: tests/collider_cache_test.c runtime/config/u4_config.c runtime/core/u4_paths.c
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/unity -Iruntime/config -Iruntime/core -o $@ $^ -lpthread
 
 # ---- publish audit ----
 audit:

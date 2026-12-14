@@ -57,6 +57,10 @@
 | 键名 | 默认值 | 说明 |
 |---|---|---|
 | `force_neon` | `1` | 为游戏虚拟化 `/proc/cpuinfo`：`Features` 行替换为按本进程 compat `AT_HWCAP` 位推导的 32 位令牌名。修复**仅依赖 `/proc/cpuinfo`** 的 NEON 探测（内嵌 DSP/解码器探针对前 512 字节做 `strstr("neon")`，以及 Mono / 第三方 cpuinfo 解析器）在 AArch64 内核上的误判——内核打印 64 位令牌 `asimd` 而非 32 位的 `neon`（lvl26 交错 A/B 实测 +1.4–1.6 FPS）。引擎自身的蒙皮/顶点 NEON 分发经 `android_getCpuFeatures()` → `getauxval(AT_HWCAP)` 解析，与 `/proc/cpuinfo` 无关——该路径无论是否启用本 shim 均已激活。仅当宿主确实报告 NEON 时启用（否则照常提供真实文件，零行为差异）；`0` = 完全关闭 |
+| `collider_cache` | `1` | PhysX 碰撞网格 cook 缓存：在 libunity 的 `.text` 里模式匹配 `CookCollisionMesh` 内对 `NxCookConvexMesh` / `NxCookTriangleMesh` 的两处调用（零硬编码偏移，其它 Unity 4.x 构建扫描不到即自动禁用），按描述符全部标量 + 顶点/索引/材质索引字节的 128 位内容哈希缓存 cooked 输出。进入场景不再重复付费（参考游戏 lvl26 加载期 PhysX Cooking 占 83.5%/70.4% CPU 达 ~2.0 s，每次进场景重跑）。命中时把缓存字节经原 `NxStream::storeBuffer` 原样回放，未命中经 tee 透传捕获——纯整数寄存器 ABI，softfp 安全。描述符不可安全哈希（空指针/退化步长/`pmap`）或捕获 OOM 时干净旁路；`0` = 完全关闭 |
+| `collider_cache_mb` | `16` | L1 内存缓存字节预算（MB，0–512）。超预算按 LRU 逐出；单条 cooked 数据超过总预算时只落磁盘 |
+| `collider_cache_disk` | `1` | L2 持久化磁盘缓存（`0` = 仅内存）。文件 `<dir>/<32位十六进制哈希>.u4cc`，头部含魔数/版本/哈希/长度/CRC32，读取时逐项校验，任一不符即删除重 cook；写入走 `<名>.tmp.<pid>.<序号>` + `rename()`，突然断电也不会留下残缺碰撞体文件 |
+| `collider_cache_dir` | （空） | 磁盘缓存目录覆盖。默认：配置了 `[paths] save_dir` 时为 `<save_dir>/collider_cache`，否则 `./collider_cache`（当前工作目录即游戏目录）。环境变量 `U4_PERF_COLLIDER_CACHE_DIR` 可直接覆盖 |
 
 ## [paths]
 

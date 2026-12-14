@@ -20,7 +20,7 @@ runtime/config   game.ini（INI 配置 + U4_* 环境变量覆盖）
 
 完整原理见 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**（启动流程、基于逐帧冻结手柄状态接管的六个 `UnityEngine.Input` icall、`softfp`/`pthread`/`setjmp` ABI 桥接层，以及配置驱动的优化通道）。
 
-输入与存储同样可配置：实体 evdev 触屏与手柄光标在统一触控通道上共存（坐标轴交换/反转均有开关）；`[paths] save_dir` 可将全部存档与可写路径隔离到游戏目录之外（游戏目录保持 100% 只读）；`[perf] force_neon` 为 AArch64 内核上仅依赖 `/proc/cpuinfo` 的 32 位 NEON 探测提供兼容视图（引擎自身的 NEON 蒙皮路径经 `AT_HWCAP` 分发，不受影响）。全部配置项见 [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md)。
+输入与存储同样可配置：实体 evdev 触屏与手柄光标在统一触控通道上共存（坐标轴交换/反转均有开关）；`[paths] save_dir` 可将全部存档与可写路径隔离到游戏目录之外（游戏目录保持 100% 只读）；`[perf] force_neon` 为 AArch64 内核上仅依赖 `/proc/cpuinfo` 的 32 位 NEON 探测提供兼容视图（引擎自身的 NEON 蒙皮路径经 `AT_HWCAP` 分发，不受影响）；`[perf] collider_cache` 按内容哈希缓存 PhysX 碰撞网格的 cooked 输出（内存 LRU + 带校验的磁盘持久层），进场景不再重复支付 cook 开销。全部配置项见 [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md)。
 
 ## 仓库目录结构
 

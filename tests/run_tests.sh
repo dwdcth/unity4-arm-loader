@@ -26,6 +26,7 @@ run softfp_classify_test
 run cpuinfo_test
 run touch_test
 run paths_test
+run collider_cache_test
 
 # lvltime: scenario matrix; macOS asserts the graceful-disable path,
 # Linux additionally covers the sampler.

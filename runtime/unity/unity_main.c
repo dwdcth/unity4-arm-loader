@@ -49,6 +49,7 @@
 #include "lvltime.h"
 #include "partsim.h"
 #include "fx_gate.h"
+#include "collider_cache.h"
 
 #include <SDL2/SDL.h>
 
@@ -2016,6 +2017,10 @@ int main(int argc, char **argv) {
 
   load_stage("lib/armeabi-v7a/libunity.so", HEAP_MB_UNITY, prov_unity0,
              base_n + mono_n);
+  /* cook cache: pattern-hooks libunity's CookCollisionMesh now, while
+   * text_base/text_size still describe libunity (load_stage for
+   * libmain below overwrites them) */
+  u4_collider_cache_install();
   uintptr_t unity_jni_onload = so_find_addr_safe("JNI_OnLoad"); /* libunity's — current module */
 
   int unity_n = 0;
@@ -2161,6 +2166,7 @@ int main(int argc, char **argv) {
   }
   g_exit = 1; pthread_join(render_thread, NULL);
   fprintf(stderr, "== shutting down ==\n");
+  u4_collider_cache_report();
   android_shim_cleanup();
   fprintf(stderr, "== bye ==\n");
   return 0;

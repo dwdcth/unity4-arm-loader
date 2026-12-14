@@ -35,9 +35,12 @@ Input and storage are equally configurable: a physical evdev
 touchscreen coexists with the gamepad cursor on the unified touch
 channel (axis swap/invert flags); `[paths] save_dir` isolates every
 writable path away from the game directory (which then stays 100%
-read-only); and `[perf] force_neon` serves `/proc/cpuinfo`-only 32-bit
+read-only); `[perf] force_neon` serves `/proc/cpuinfo`-only 32-bit
 NEON probes a compatible view on AArch64 kernels (the engine's own NEON
-skinning path dispatches via `AT_HWCAP` and is unaffected). Every key:
+skinning path dispatches via `AT_HWCAP` and is unaffected); and
+`[perf] collider_cache` caches PhysX collision-mesh cooks by content
+hash (RAM LRU + CRC-validated disk layer) so scene enters stop
+re-paying the cooking cost. Every key:
 [docs/en/CONFIG-REFERENCE.md](docs/en/CONFIG-REFERENCE.md).
 
 ## Repository layout
