@@ -39,6 +39,24 @@ static void trim(char *s) {
   while (n && (s[n - 1] == '/' || s[n - 1] == ' ')) s[--n] = 0;
 }
 
+/* Mesa reads MESA_SHADER_CACHE_DIR once when the GLES2 context is
+ * created (egl_shim_init / SDL_Init later in main). Point it at the
+ * save dir so shader compiles survive a reboot on read-only game
+ * mounts — but never override a user-provided value, and stay silent
+ * when no save dir is configured (exact historical behavior). */
+static void maybe_shader_cache_env(void) {
+  const char *preset = getenv("MESA_SHADER_CACHE_DIR");
+  if (preset && *preset)
+    return; /* user knows better */
+  char dir[576];
+  if (snprintf(dir, sizeof dir, "%s/shader_cache", g_save_dir) >=
+      (int)sizeof dir)
+    return;
+  mkdirs(dir);
+  setenv("MESA_SHADER_CACHE_DIR", dir, 0);
+  fprintf(stderr, "[paths] MESA_SHADER_CACHE_DIR=\"%s\"\n", dir);
+}
+
 int u4_paths_init(void) {
   g_save_dir[0] = g_save_rel[0] = 0;
   const char *d = getenv("U4_SAVE_DIR"); /* short alias (launchers) */
@@ -71,6 +89,7 @@ int u4_paths_init(void) {
   fprintf(stderr, "[paths] save_dir=\"%s\"%s%s\n", g_save_dir,
           g_save_rel[0] ? " save_rel=\"" : "",
           g_save_rel[0] ? g_save_rel : "");
+  maybe_shader_cache_env();
   return 1;
 }
 

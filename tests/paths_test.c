@@ -134,6 +134,29 @@ int main(void) {
   check_str("threads: mapping correct from thread 1", ok1 ? "y" : "n", "y");
   check_str("threads: mapping correct from thread 2", ok2 ? "y" : "n", "y");
 
+  /* 10. MESA_SHADER_CACHE_DIR auto-wiring: set (and mkdir'd) when a
+   * save dir is configured, respected when the user pre-set it, and
+   * untouched when no save dir exists. */
+  unsetenv("MESA_SHADER_CACHE_DIR");
+  write_ini(ini, "[paths]\nsave_dir = build/paths_test_saves\n");
+  u4_config_init(ini);
+  u4_paths_init();
+  check_str("mesa: auto-set under save_dir", getenv("MESA_SHADER_CACHE_DIR"),
+            "build/paths_test_saves/shader_cache");
+  check_str("mesa: shader_cache dir created",
+            access("build/paths_test_saves/shader_cache", F_OK) == 0 ? "y" : "n",
+            "y");
+  setenv("MESA_SHADER_CACHE_DIR", "/user/cache", 1);
+  u4_paths_init(); /* re-init must NOT override the user's value */
+  check_str("mesa: user preset wins over auto-wiring",
+            getenv("MESA_SHADER_CACHE_DIR"), "/user/cache");
+  unsetenv("MESA_SHADER_CACHE_DIR");
+  write_ini(ini, "[paths]\n");
+  u4_config_init(ini);
+  u4_paths_init();
+  check_str("mesa: no save_dir -> env left unset",
+            getenv("MESA_SHADER_CACHE_DIR") ? "set" : "unset", "unset");
+
   printf(failures ? "paths_test: %d FAILURES\n" : "paths_test: all ok\n",
          failures);
   return failures != 0;
