@@ -1,0 +1,14 @@
+# build artifacts
+build/
+*.o
+*.d
+
+# editor / OS noise
+.DS_Store
+*.swp
+*~
+
+# local-only experiment scratch (never publish)
+scratch/
+*.local
+lib/

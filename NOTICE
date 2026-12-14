@@ -1,0 +1,58 @@
+unity4-arm-loader — NOTICE
+==========================
+
+This project is a lightweight C runtime that loads Unity 4.x / ARM32
+(armeabi-v7a) Android game libraries (libmono.so -> libunity.so ->
+libmain.so) natively on Linux ARM handhelds (RK3566 / Mali-G52 Panfrost /
+ROCKNIX class hardware), together with a fully asset-free porting example
+for the Android game 《侠客风云传》 (Tale of Wuxia).
+
+Copyright (C) 2026 the unity4-arm-loader authors.
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your
+option) any later version. See LICENSE for the full text.
+
+Attribution and upstream lineage
+--------------------------------
+
+This work stands on the shoulders of several prior open-source projects.
+Their engineering ideas, ABI bridges and loader mechanics were studied,
+adapted and substantially extended; the surviving derived code carries
+this notice so credit stays attached to the code that learned from it.
+
+1. NextOS (https://github.com/NextOS-RetroPorts / sonic4ep2 so-loader)
+   Copyright (C) Krosus777 and the NextOS contributors
+   License: GNU GPL-3.0
+   - The fake-Android driver flow (fake ANativeActivity + JNI vtables,
+     EGL-over-SDL2 shim, OpenSL ES shim, DynLibFunction override tables,
+     pthread ABI bridging) originates from the NextOS sonic4ep2
+     so-loader framework. The `so_util` ELF loader, the EGL/OpenSL ES
+     shims and the general shape of `android_shim` / `imports` descend
+     from that code base. Some internal symbol names
+     (`sonic_screen_w`, `sonic_frame_for_imports`, `sonic_game_started`)
+     are kept for lineage traceability.
+
+2. syberia_arm64 / lswtcs_arm64 loader by mtojek
+   License: Apache-2.0
+   - The fake-JNI environment (tagged method IDs, per-slot reporting
+     trampolines, tracked jstrings) follows the engineering approach
+     proven in that loader family.
+
+3. max_arm64 / so_util by Jaakko Lukkari (fgsfds) and Andy Nguyen
+   (TheFloW)
+   - The custom ELF segment loader and hooking primitives (`so_load`,
+     `so_relocate`, `so_resolve`, trampoline pool) are the ARM32
+     adaptation of that lineage, restructured for ELF32/ARM EABI with
+     implicit-addend REL relocations.
+
+No commercial game assets
+-------------------------
+
+This repository contains NO game data, NO game binaries and NO extracted
+artwork. Building or running the example requires the user's own legally
+obtained copy of the game (see examples/xkfyz/README.md). All names
+referenced in the example exist solely as interoperability information
+(class / component / package identifiers needed to drive the engine).

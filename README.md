@@ -1,0 +1,98 @@
+# unity4-arm-loader
+
+Run **Unity 4.x / ARM32 (`armeabi-v7a`) Android games natively** on
+Linux ARM handhelds — RK3566 / Mali-G52 (Panfrost) / ROCKNIX class
+hardware with ~1 GB RAM — as a lightweight C `so-loader` runtime plus a
+complete, asset-free game porting example (《侠客风云传》, Tale of Wuxia)
+that plays at 50–60 FPS with full gamepad control.
+
+No Android, no container, no emulation: the game's own `libmono.so →
+libunity.so → libmain.so` chain is loaded into RWX arenas, its
+Bionic/Android/JNI expectations are satisfied by shim layers, SDL2
+provides window/audio/input, and the host GLES2 driver renders.
+
+**中文用户**：本项目是在 Linux ARM 掌机（RK3566 / ROCKNIX，如 Powkiddy
+X35S）上原生运行 Unity 4.x ARM32 安卓游戏的轻量 C 运行时。`examples/xkfyz/`
+提供了一个完整、零游戏资产的《侠客风云传》移植示例（自备正版 APK，实测
+50–60 FPS）。文档见 `docs/`，示例教程见 `examples/xkfyz/README.md`。
+
+## How it works (30 seconds)
+
+```
+game plugin (per game, e.g. examples/xkfyz)   ← all game-specific logic
+        ▲ u4_plugin_t (weak-symbol override)
+runtime/unity    engine driver: icall capture, virtual input, render
+                loop, per-level optimization passes
+runtime/platform EGL→SDL2 GLES2, OpenSL/FMOD→SDL2 audio, evdev pads,
+                fake ANativeActivity/NDK surface, GL hooks
+runtime/core     ELF32 ARM loader, Bionic↔glibc ABI bridges
+runtime/config   game.ini (INI + U4_* env overrides)
+```
+
+See **docs/ARCHITECTURE.md** for the full story (boot sequence, the six
+UnityEngine.Input icalls we serve from a per-frame frozen gamepad state,
+the softfp/pthread/setjmp ABI bridges, and the config-driven
+optimization passes).
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `runtime/` | the game-agnostic runtime (enforced by `make audit`) |
+| `examples/xkfyz/` | complete Tale of Wuxia port: plugin, game.ini, launcher, AOT dialog patch, player guide |
+| `tools/` | offline porting helpers: IL audit, threaded-rendering patcher, texture repacker, SquashFS verifier, publish audit |
+| `tests/` | host unit tests (`make test`) |
+| `docs/` | architecture, porting guide, performance tuning, config reference |
+
+## Quick start
+
+```sh
+# 1. target runtime libs from the device (once)
+scp DEVICE:/usr/lib32/{libSDL2*,libGLESv2*,libEGL*,libz*,libgcc_s*} lib/
+
+# 2. build
+make generic          # universal loader -> build/u4loader
+make example-xkfyz    # + game plugin   -> build/xkfyz_loader
+make test             # host unit tests
+make audit            # publish-leak scan (must be 0 findings)
+```
+
+Bring-your-own-game setup for the example lives in
+`examples/xkfyz/README.md`; porting a different game:
+`docs/PORTING-GUIDE.md`.
+
+## Measured performance (Powkiddy X35S, 640×480, defaults)
+
+| Scene | FPS |
+|---|---|
+| Main menu | ~59 |
+| Homestead bedroom | ~59.6 |
+| Town outdoors (M0005) | ~52–55 |
+| Battle / opening (level 26) | ~52–55 |
+
+How each number was earned (and which "obvious" optimizations measured
+as null or negative): `docs/PERFORMANCE-TUNING.md`.
+
+## Supported platforms
+
+- **Target**: Linux armhf (glibc ≥ 2.31; developed against ROCKNIX
+  glibc 2.40), SDL2, GLES2/EGL (Mali Panfrost verified; the EGL shim
+  negotiates ES2→ES3 and rejects desktop-GL contexts), evdev gamepads.
+- **Build host**: anything `zig cc -target arm-linux-gnueabihf` runs
+  on (macOS/Linux). Host unit tests run anywhere with a C compiler.
+- **Games**: Unity 4.x Mono armeabi-v7a NativeActivity titles
+  (developed against Unity 4.7.2f1). The Unity 4.7-specific offsets are
+  isolated and documented in the porting guide.
+
+## Licensing & attribution
+
+GPL-3.0-or-later — see `LICENSE`. This project builds on the NextOS
+sonic4ep2 so-loader framework (GPL-3, Krosu777/NextOS), the
+syberia_arm64/lswtcs_arm64 fake-JNI approach (mtojek, Apache-2.0) and
+the max_arm64 `so_util` lineage (Jaakko Lukkari / fgsfds / Andy
+Nguyen); see `NOTICE` for the full lineage and `THIRD-PARTY-NOTICES.md`
+for the bundled cross-compilation headers (SDL2, GLES2/KHR, zlib).
+
+**No commercial game assets** are included: no APKs, DLLs, saves or
+artwork. Every game name that appears in the example exists solely as
+interoperability information; users port games they legally own.
