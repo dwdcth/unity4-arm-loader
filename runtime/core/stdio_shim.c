@@ -23,6 +23,7 @@
 
 #include "so_util.h"
 #include "cpuinfo_shim.h"
+#include "u4_paths.h"
 
 /* bionic __sFILE em 32-bit = 84 bytes; 3 entradas (stdin/stdout/stderr). */
 #define BIONIC_FILE_SZ 84
@@ -44,8 +45,8 @@ static FILE *map_file(void *f) {
    arquivo, sem pesar o I/O dos demais. */
 static FILE *g_save_fp;
 void *b_fopen(const char *path, const char *mode) {
-  /* NEON-blind engine probes (fopen + strstr("neon") over the first
-   * 512 bytes) read a synthetic 32-bit view of /proc/cpuinfo. */
+  /* NEON-blind /proc/cpuinfo probes (fopen + strstr("neon") over the
+   * first 512 bytes) read a synthetic 32-bit view. */
   if (path && strcmp(path, "/proc/cpuinfo") == 0 && u4_cpuinfo_active()) {
     FILE *cf = u4_cpuinfo_fopen(mode);
     if (cf) {
@@ -53,6 +54,13 @@ void *b_fopen(const char *path, const char *mode) {
       return cf;
     }
   }
+  /* gl_hooks binds "fopen" HERE (framework overrides are searched
+   * before the bionic shim table's u4_fopen), so the save-dir mapping
+   * must run in this copy too — a guest fopen("SaveData/...") used to
+   * bypass [paths] save_dir / save_rel entirely. No-op when unset. */
+  path = u4_paths_map_writable(path);
+  if (mode && (strchr(mode, 'w') || strchr(mode, 'a')))
+    u4_paths_ensure_parents(path); /* first-time nested writes */
   FILE *fp = fopen(path, mode);
   if (fp && path && strstr(path, "foxsave") && mode && (strchr(mode, 'w') || strchr(mode, 'a')))
     g_save_fp = fp;

@@ -87,7 +87,7 @@ $(BUILD)/touch_test: tests/touch_test.c runtime/platform/touchscreen_evdev.c run
 
 $(BUILD)/paths_test: tests/paths_test.c runtime/core/u4_paths.c runtime/config/u4_config.c
 	@mkdir -p $(BUILD)
-	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/core -Iruntime/config -o $@ $^
+	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/core -Iruntime/config -o $@ $^ -lpthread
 
 $(BUILD)/config_test: tests/config_test.c runtime/config/u4_config.c
 	@mkdir -p $(BUILD)

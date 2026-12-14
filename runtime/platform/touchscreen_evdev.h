@@ -45,9 +45,13 @@ int u4_touch_fsm_step(U4TouchFsm *f, const U4TouchState *snap,
  * Pure — host-testable. */
 float u4_touch_axis(int raw, int mn, int mx, int screen_px);
 
-/* Orientation flags resolved once from [input] (touch_swap_xy /
- * touch_invert_x / touch_invert_y, all default 0) — pure, for tests. */
-void u4_touch_orient(int swap_xy, int invert_x, int invert_y, float *x,
-                     float *y);
+/* Full raw-pair -> screen mapping: normalize each axis to [0,1], apply
+ * the orientation flags ([input] touch_swap_xy / touch_invert_x /
+ * touch_invert_y, all default 0) in normalized space — correct on
+ * non-square screens — then scale and clamp to the screen extents.
+ * Pure — host-testable. */
+void u4_touch_map(int raw_x, int raw_y, int x_mn, int x_mx, int y_mn,
+                  int y_mx, int screen_w, int screen_h, int swap_xy,
+                  int invert_x, int invert_y, float *x, float *y);
 
 #endif

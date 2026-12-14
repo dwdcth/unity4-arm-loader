@@ -37,13 +37,45 @@ int main(void) {
              u4_touch_axis(0, 100, 1100, 640), 0);
   check_near("axis: degenerate range maps 0", u4_touch_axis(5, 7, 7, 640), 0);
 
-  /* ---- orientation flags (portrait panel in a landscape handheld) ---- */
-  float x = 100, y = 200;
-  u4_touch_orient(0, 0, 0, &x, &y);
-  check("orient: identity keeps x/y", x == 100 && y == 200);
-  x = 100; y = 200;
-  u4_touch_orient(1, 0, 0, &x, &y);
-  check("orient: swap_xy swaps", x == 200 && y == 100);
+  /* ---- orientation mapping (portrait panel in a landscape handheld) ---- */
+  float x = -1, y = -1;
+  u4_touch_map(2048, 2048, 0, 4095, 0, 4095, 640, 480, 0, 0, 0, &x, &y);
+  check_near("map: identity center x", x, 319.58f);
+  check_near("map: identity center y", y, 239.56f);
+  u4_touch_map(0, 4095, 0, 4095, 0, 4095, 640, 480, 1, 0, 0, &x, &y);
+  check_near("map: swap puts raw-y on screen x", x, 639);
+  check_near("map: swap puts raw-x on screen y", y, 0);
+  u4_touch_map(-50, 9999, 0, 4095, 0, 4095, 640, 480, 0, 0, 0, &x, &y);
+  check_near("map: out-of-range clamps low", x, 0);
+  check_near("map: out-of-range clamps high", y, 479);
+  u4_touch_map(5, 5, 7, 7, 9, 9, 640, 480, 0, 0, 0, &x, &y);
+  check_near("map: degenerate range maps 0", x, 0);
+  check_near("map: degenerate range maps 0 (y)", y, 0);
+
+  /* ---- non-square (640x480) swap_xy + invert_x + invert_y: the axes
+   * must cover the FULL screen. The old scale-then-swap bug clamped x
+   * to [0..479] (right 160 px unreachable) and overflowed y past 479
+   * into negatives after inversion. ---- */
+  u4_touch_map(0, 0, 0, 4095, 0, 4095, 640, 480, 1, 1, 1, &x, &y);
+  check("map: sq+inv corner (0,0) -> (639,479)", x == 639 && y == 479);
+  u4_touch_map(4095, 4095, 0, 4095, 0, 4095, 640, 480, 1, 1, 1, &x, &y);
+  check("map: sq+inv corner (max,max) -> (0,0)", x == 0 && y == 0);
+  u4_touch_map(4095, 0, 0, 4095, 0, 4095, 640, 480, 1, 1, 1, &x, &y);
+  check("map: sq+inv corner (max,0) -> (639,0)", x == 639 && y == 0);
+  u4_touch_map(0, 4095, 0, 4095, 0, 4095, 640, 480, 1, 1, 1, &x, &y);
+  check("map: sq+inv corner (0,max) -> (0,479)", x == 0 && y == 479);
+  float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+  for (int i = 0; i <= 8; i++) {
+    int r = i * 4095 / 8;
+    u4_touch_map(r, 4095 - r, 0, 4095, 0, 4095, 640, 480, 1, 1, 1, &x, &y);
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  check("map: non-square x covers [0..639]", x0 == 0 && x1 == 639);
+  check("map: non-square y covers [0..479]", y0 == 0 && y1 == 479);
+  check("map: non-square stays non-negative", x0 >= 0 && y0 >= 0);
 
   /* ---- FSM: single tap ---- */
   U4TouchFsm fsm = {0, 0, 0};

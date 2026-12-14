@@ -48,6 +48,7 @@ enum {
   MID_GET_STORAGE_DIR,
   MID_GET_PACK_NAME,
   MID_GET_FILES_DIR,
+  MID_GET_FILE_PATH,
   MID_SET_ACTIVITY,
   MID_ERROR_DIALOG,
   MID_GET_CLASS_LOADER,
@@ -118,6 +119,11 @@ int u4_ke_keycode = 0, u4_ke_action = 0;
 void *u4_make_key_event(void) {
   return u4_obj_with_vtable(u4_key_event_obj);
 }
+/* getFilesDir()/getExternalFilesDir()/getCacheDir() return a
+ * java.io.File OBJECT, not a String: Unity calls
+ * File.getAbsolutePath()/getPath()/getCanonicalPath() on the result
+ * (MID_GET_FILE_PATH below answers those on this exact object). */
+static char g_save_file_obj[64];
 static const char *u4_class_name(void *); /* fwd */
 int64_t u4_monotonic_ms(void) {
   struct timespec ts;
@@ -416,6 +422,14 @@ static void *jni_GetMethodID(void *env, void *clazz, const char *name,
     fprintf(stderr, "[jni] %s -> save dir isolation\n", name);
     return &g_method_tags[MID_GET_FILES_DIR];
   }
+  /* java.io.File path getters, called on the object returned above
+   * (other File objects fall through to the generic answer at call
+   * time — only g_save_file_obj gets the save dir string) */
+  if (u4_paths_save_dir()[0] &&
+      (strcmp(name, "getAbsolutePath") == 0 ||
+       strcmp(name, "getPath") == 0 ||
+       strcmp(name, "getCanonicalPath") == 0))
+    return &g_method_tags[MID_GET_FILE_PATH];
   if (strcmp(name, "loadClass") == 0)
     return &g_method_tags[MID_LOAD_CLASS];
   if (strcmp(name, "GetDefaultAudioStreamParameters") == 0)
@@ -588,10 +602,10 @@ static void *jni_GetObjectArrayElement(void *env, void *arr, int idx) {
 static int jni_GetJavaVM(void *env, void **vm) {
   (void)env; if (vm) *vm = &java_vm_ptr; return 0;
 }
+static void *jni_call_object_impl(void *obj, void *methodID); /* fwd */
 static void *jni_CallObjectMethodA(void *env, void *obj, void *mid, void *args) {
-  (void)env;(void)obj;(void)mid;(void)args;
-  static char fake[16];
-  return u4_obj_with_vtable(fake);
+  (void)env; (void)args;
+  return jni_call_object_impl(obj, mid);
 }
 static void *jni_CallStaticObjectMethodA(void *env, void *clazz, void *mid, void *args) {
   (void)env;(void)clazz;(void)mid;(void)args;
@@ -612,11 +626,9 @@ static void *jni_NewWeakGlobalRef(void *env, void *obj) {
   (void)env; return obj;
 }
 
-/* CallObjectMethod (index 36) - variadic */
-static void *jni_CallObjectMethod(void *env, void *obj, void *methodID, ...) {
-  (void)env;
-  (void)obj;
-  debugPrintf("jni_base: CallObjectMethod(mid=%p)\n", methodID);
+/* CallObjectMethod (index 36) - shared dispatch for the variadic and A
+ * variants */
+static void *jni_call_object_impl(void *obj, void *methodID) {
   if (u4_plugin_impl.jni_call) {
     unsigned long ret = 0;
     if (u4_plugin_impl.jni_call('O', methodID, &ret))
@@ -632,8 +644,15 @@ static void *jni_CallObjectMethod(void *env, void *obj, void *methodID, ...) {
     return make_jstring(package_name());
   }
   if (methodID == &g_method_tags[MID_GET_FILES_DIR]) {
-    debugPrintf("jni_base:   -> app files dir = \"%s\"\n",
+    /* java.io.File contract: hand back the fake File OBJECT; Unity then
+     * calls getAbsolutePath()/getPath()/getCanonicalPath() on it. */
+    debugPrintf("jni_base:   -> app files dir File object (\"%s\")\n",
                 u4_paths_save_dir());
+    return u4_obj_with_vtable(g_save_file_obj);
+  }
+  if (methodID == &g_method_tags[MID_GET_FILE_PATH] &&
+      obj == (void *)g_save_file_obj) {
+    debugPrintf("jni_base:   -> File path = \"%s\"\n", u4_paths_save_dir());
     return make_jstring(u4_paths_save_dir());
   }
   if (methodID == &g_method_tags[MID_GET_LANGUAGE]) {
@@ -651,6 +670,12 @@ static void *jni_CallObjectMethod(void *env, void *obj, void *methodID, ...) {
   /* bare &static int breaks vtable dispatch downstream */
   static char fake_obj[64];
   return u4_obj_with_vtable(fake_obj);
+}
+
+static void *jni_CallObjectMethod(void *env, void *obj, void *methodID, ...) {
+  (void)env;
+  debugPrintf("jni_base: CallObjectMethod(mid=%p)\n", methodID);
+  return jni_call_object_impl(obj, methodID);
 }
 
 /* NewObject (index 28/29/30) — engines building Java-side manager objects

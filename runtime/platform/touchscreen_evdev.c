@@ -44,14 +44,32 @@ float u4_touch_axis(int raw, int mn, int mx, int screen_px) {
   return v;
 }
 
-void u4_touch_orient(int swap_xy, int invert_x, int invert_y, float *x,
-                     float *y) {
-  float a = *x, b = *y;
-  if (swap_xy) { float t = a; a = b; b = t; }
-  if (invert_x) a = (float)g_screen_w - 1 - a;
-  if (invert_y) b = (float)g_screen_h - 1 - b;
-  *x = a;
-  *y = b;
+/* Map raw panel coordinates to screen pixels: normalize each axis to
+ * [0,1], apply the orientation flags in NORMALIZED space, then scale
+ * to the screen extents and clamp. Swapping AFTER scaling (the old
+ * code) clamps each axis against the wrong extent on a non-square
+ * panel: on 640x480 x could never reach the right 160 px and an
+ * inverted y went negative. */
+void u4_touch_map(int raw_x, int raw_y, int x_mn, int x_mx, int y_mn,
+                  int y_mx, int screen_w, int screen_h, int swap_xy,
+                  int invert_x, int invert_y, float *x, float *y) {
+  float nx = 0, ny = 0;
+  if (x_mx > x_mn) nx = (float)(raw_x - x_mn) / (float)(x_mx - x_mn);
+  if (y_mx > y_mn) ny = (float)(raw_y - y_mn) / (float)(y_mx - y_mn);
+  if (nx < 0) nx = 0;
+  if (nx > 1) nx = 1;
+  if (ny < 0) ny = 0;
+  if (ny > 1) ny = 1;
+  if (swap_xy) { float t = nx; nx = ny; ny = t; }
+  if (invert_x) nx = 1.0f - nx;
+  if (invert_y) ny = 1.0f - ny;
+  float px = screen_w > 1 ? (float)(screen_w - 1) : 0.0f;
+  float py = screen_h > 1 ? (float)(screen_h - 1) : 0.0f;
+  float fx = nx * px, fy = ny * py;
+  if (fx > px) fx = px;
+  if (fy > py) fy = py;
+  if (x) *x = fx;
+  if (y) *y = fy;
 }
 
 int u4_touch_fsm_step(U4TouchFsm *f, const U4TouchState *snap, float *dx,
@@ -136,18 +154,22 @@ static int open_touchscreen(int *axis_x, int *axis_y, struct input_absinfo *ax,
   return fd;
 }
 
-/* The reader only tracks the FIRST contact: Unity 4.x mouse/touch
- * injection on this pipeline is single-pointer, so multi-touch panels
- * keep updating the same position stream (slot 0 semantics). */
+/* The reader only tracks the FIRST contact (slot 0): Unity 4.x
+ * mouse/touch injection on this pipeline is single-pointer, so other
+ * contacts must never move the slot-0 position stream. MT-B panels
+ * report per-contact events after an ABS_MT_SLOT selector; tracking
+ * IDs carry the lift as -1 (panels that omit BTN_TOUCH entirely still
+ * work). */
 typedef struct {
   int axis_x, axis_y;
   struct input_absinfo ax, ay;
 } TouchCal;
 
 static void publish(int down, int raw_x, int raw_y, const TouchCal *c) {
-  float x = u4_touch_axis(raw_x, c->ax.minimum, c->ax.maximum, g_screen_w);
-  float y = u4_touch_axis(raw_y, c->ay.minimum, c->ay.maximum, g_screen_h);
-  u4_touch_orient(g_swap_xy, g_inv_x, g_inv_y, &x, &y);
+  float x, y;
+  u4_touch_map(raw_x, raw_y, c->ax.minimum, c->ax.maximum, c->ay.minimum,
+               c->ay.maximum, g_screen_w, g_screen_h, g_swap_xy, g_inv_x,
+               g_inv_y, &x, &y);
   pthread_mutex_lock(&g_touch_lock);
   g_touch.down = (unsigned char)(down ? 1 : 0);
   g_touch.x = x;
@@ -173,6 +195,7 @@ static void *touch_thread(void *unused) {
     }
     waiting = 0;
     int down = 0, raw_x = 0, raw_y = 0;
+    int slot = 0; /* MT-B: the contact the next ABS_MT_* events describe */
     for (;;) {
       struct input_event ev;
       ssize_t n = read(fd, &ev, sizeof ev);
@@ -182,18 +205,24 @@ static void *touch_thread(void *unused) {
         break;
       }
       if (ev.type == EV_ABS) {
-        if (ev.code == cal.axis_x) raw_x = ev.value;
-        else if (ev.code == cal.axis_y) raw_y = ev.value;
+        if (ev.code == ABS_MT_SLOT) {
+          slot = ev.value;
+        } else if (slot == 0) {
+          /* only the first contact drives the pointer: a second
+           * finger must never teleport it */
+          if (ev.code == cal.axis_x) raw_x = ev.value;
+          else if (ev.code == cal.axis_y) raw_y = ev.value;
+          else if (ev.code == ABS_MT_TRACKING_ID)
+            down = ev.value >= 0; /* -1 = lifted; BTN_TOUCH may be absent */
+        }
       } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
         down = ev.value;
       } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
         publish(down, raw_x, raw_y, &cal);
-        if (dbg)
-          fprintf(stderr, "[TOUCH] down=%d %.0f,%.0f\n", down,
-                  u4_touch_axis(raw_x, cal.ax.minimum, cal.ax.maximum,
-                                g_screen_w),
-                  u4_touch_axis(raw_y, cal.ay.minimum, cal.ay.maximum,
-                                g_screen_h));
+        if (dbg) {
+          U4TouchState t = u4_touch_snapshot();
+          fprintf(stderr, "[TOUCH] down=%d %.0f,%.0f\n", t.down, t.x, t.y);
+        }
       }
     }
     close(fd);

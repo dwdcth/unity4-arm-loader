@@ -33,8 +33,14 @@ const char *u4_paths_save_dir(void);
  *     into the save dir too.
  * Returns `path` untouched whenever no save dir is configured or the
  * path does not match — the caller must treat the result as const and
- * copy it before the next call (static rotating buffers, like
- * u4_redirect). */
+ * copy it before the next call on the SAME thread (thread-local
+ * rotating buffers, so UnityMain / AsyncReadManager / Mono workers
+ * cannot race each other). */
 const char *u4_paths_map_writable(const char *path);
+
+/* Create every parent directory of `path` when it lies inside the
+ * configured save dir (write modes reach deep paths before any mkdir
+ * of their own). No-op without a save dir or for paths outside it. */
+void u4_paths_ensure_parents(const char *path);
 
 #endif

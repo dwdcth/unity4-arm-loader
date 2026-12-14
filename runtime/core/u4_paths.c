@@ -17,7 +17,7 @@ static char g_save_dir[512];
 static char g_save_rel[128];
 
 static void mkdirs(const char *dir) {
-  char tmp[sizeof g_save_dir];
+  char tmp[1024]; /* sized like the map_writable buffers, not just g_save_dir */
   if (snprintf(tmp, sizeof tmp, "%s", dir) >= (int)sizeof tmp) return;
   size_t len = strlen(tmp);
   while (len > 1 && tmp[len - 1] == '/') tmp[--len] = 0;
@@ -82,10 +82,12 @@ static const char *const k_android_data_pfx[] = {
     "/data/data/", "/data/user/", "/sdcard/Android/data/", NULL};
 
 const char *u4_paths_map_writable(const char *path) {
-  /* two rotating buffers so a rename(old,new) mapping both sides keeps
-   * each result valid until its consumer runs */
-  static char bufs[2][1024];
-  static int slot;
+  /* two rotating TLS buffers so a rename(old,new) mapping both sides
+   * keeps each result valid until its consumer runs — and so the
+   * threads that reach here (UnityMain, AsyncReadManager, Mono
+   * workers) never share them */
+  static __thread char bufs[2][1024];
+  static __thread int slot;
   char *buf = bufs[slot];
   slot ^= 1;
   if (!path || !g_save_dir[0] || path[0] == 0) return path;
@@ -123,4 +125,23 @@ const char *u4_paths_map_writable(const char *path) {
     }
   }
   return path;
+}
+
+void u4_paths_ensure_parents(const char *path) {
+  /* first-time nested writes: create every parent of `path`, but only
+   * ever INSIDE the configured save dir (b_fopen's write-mode safety
+   * net; no-op when unset or the path lives elsewhere) */
+  if (!path || !g_save_dir[0]) return;
+  size_t sdl = strlen(g_save_dir);
+  if (strncmp(path, g_save_dir, sdl) != 0 ||
+      (path[sdl] != 0 && path[sdl] != '/'))
+    return;
+  const char *slash = strrchr(path, '/');
+  if (!slash || slash == path) return;
+  size_t dl = (size_t)(slash - path);
+  char dir[1024];
+  if (dl >= sizeof dir) return;
+  memcpy(dir, path, dl);
+  dir[dl] = 0;
+  mkdirs(dir);
 }

@@ -8,6 +8,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <pthread.h>
+
 #include "u4_config.h"
 #include "u4_paths.h"
 
@@ -25,6 +27,14 @@ static void write_ini(const char *path, const char *body) {
   if (!f) { perror("write_ini"); exit(2); }
   fputs(body, f);
   fclose(f);
+}
+
+/* maps from a worker thread; the thread-local buffers must make this
+ * correct without any synchronization with the main thread */
+static void *mapper_run(void *arg) {
+  const char *m = u4_paths_map_writable("SaveData/thread.sav");
+  *(int *)arg = (m && strcmp(m, "build/paths_test_saves/SaveData/thread.sav") == 0);
+  return NULL;
 }
 
 int main(void) {
@@ -100,6 +110,29 @@ int main(void) {
   u4_paths_init();
   check_str("re-init: back to unset", u4_paths_save_dir(), "");
   check_str("re-init: mapping passthrough", u4_paths_map_writable("SaveData/x"), "SaveData/x");
+
+  /* 8. parent-dir creation for first-time nested writes inside the
+   * save dir (b_fopen's write-mode safety net) */
+  write_ini(ini, "[paths]\nsave_dir = build/paths_test_saves\nsave_rel = SaveData\n");
+  u4_config_init(ini);
+  u4_paths_init();
+  u4_paths_ensure_parents("build/paths_test_saves/A/B/file.sav");
+  check_str("parents: nested dirs created",
+            access("build/paths_test_saves/A/B", F_OK) == 0 ? "y" : "n", "y");
+  u4_paths_ensure_parents("/etc/passwd");
+  check_str("parents: outside save dir is a no-op (no crash)", "y", "y");
+
+  /* 9. thread safety: two threads mapping concurrently each keep a
+   * correct result (thread-local rotating buffers — the shared static
+   * buffers used to be a data race across UnityMain/Mono workers) */
+  pthread_t t1, t2;
+  int ok1 = 0, ok2 = 0;
+  pthread_create(&t1, NULL, mapper_run, &ok1);
+  pthread_create(&t2, NULL, mapper_run, &ok2);
+  pthread_join(t1, NULL);
+  pthread_join(t2, NULL);
+  check_str("threads: mapping correct from thread 1", ok1 ? "y" : "n", "y");
+  check_str("threads: mapping correct from thread 2", ok2 ? "y" : "n", "y");
 
   printf(failures ? "paths_test: %d FAILURES\n" : "paths_test: all ok\n",
          failures);

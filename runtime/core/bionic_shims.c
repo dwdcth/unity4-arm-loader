@@ -609,14 +609,15 @@ static int u4_sigaltstack(const void *ss, void *oss) {
  * tables. The fake handle must be a REAL dlopen handle: Unity passes it
  * to other dl* calls (dlclose/dladdr...) and ld-linux derefs soinfo+0x1a7
  * on a raw fake value. libz stands in; dlsym stays ours. */
+static void *g_android_handle = NULL; /* shared with u4_dlclose below */
 static void *u4_android_handle(void) {
-  static void *h = NULL;
-  if (!h) {
-    h = dlopen("libz.so.1", 2 /*LAZY*/ | 0x100 /*GLOBAL*/);
-    if (!h) h = dlopen("/usr/lib32/libz.so.1", 2);
-    fprintf(stderr, "[shim] virtual android handle = %p (libz)\n", h);
+  if (!g_android_handle) {
+    g_android_handle = dlopen("libz.so.1", 2 /*LAZY*/ | 0x100 /*GLOBAL*/);
+    if (!g_android_handle) g_android_handle = dlopen("/usr/lib32/libz.so.1", 2);
+    fprintf(stderr, "[shim] virtual android handle = %p (libz)\n",
+            g_android_handle);
   }
-  return h;
+  return g_android_handle;
 }
 extern DynLibFunction u4_framework_overrides[];
 extern const int u4_framework_overrides_count;
@@ -709,6 +710,19 @@ static void *u4_dlsym(void *h, const char *name) {
   }
   fprintf(stderr, "[shim] dlsym(%p, \"%s\") = %p\n", h, name, f);
   return f;
+}
+
+/* libunity's android_cpuInit dlopen("libc.so")s the virtual handle and
+ * immediately dlcloses it — a real dlclose would drop libz's refcount
+ * (possibly unmapping it) while u4_android_handle() keeps handing the
+ * stale pointer out. The virtual handle is process-lifetime by design;
+ * real handles (e.g. AOT images from u4_dlopen) close for real. */
+static int u4_dlclose(void *h) {
+  if (h && h == g_android_handle) {
+    fprintf(stderr, "[shim] dlclose(virtual android handle) -> kept\n");
+    return 0;
+  }
+  return dlclose(h);
 }
 
 /* ---------- proven Unity-Mono shims ----------
@@ -953,6 +967,7 @@ DynLibFunction u4_bionic_shims[] = {
   {"sem_getvalue", (uintptr_t)u4_sem_getvalue},
   {"dlopen", (uintptr_t)u4_dlopen},
   {"dlsym", (uintptr_t)u4_dlsym},
+  {"dlclose", (uintptr_t)u4_dlclose},
   {"pthread_exit", (uintptr_t)u4_pthread_exit},
   {"pthread_kill", (uintptr_t)u4_pthread_kill},
   {"pthread_cancel", (uintptr_t)u4_pthread_cancel},
