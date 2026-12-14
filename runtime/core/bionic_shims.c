@@ -32,6 +32,7 @@
 #include "android_shim.h"
 #include "cpuinfo_shim.h"
 #include "so_util.h"
+#include "u4_paths.h"
 #include "util.h"
 
 /* ---------- C++ runtime / ARM EH (bionic) ---------- */
@@ -252,6 +253,10 @@ __attribute__((noreturn)) static void u4_pthread_exit(void *r) {
 #include <fcntl.h>
 const char *u4_redirect(const char *path, char *buf, size_t bufsz) {
   static int diag_n;
+  /* save-dir isolation first: Android app-data prefixes and the
+   * configured game-relative save folder move into [paths] save_dir
+   * (no-op when unset — bit-for-bit historical behavior). */
+  path = u4_paths_map_writable(path);
   const char *aot_env = getenv("U4_AOT_EXTRA");
   if (path && aot_env && strcmp(aot_env, "0") != 0) {
     size_t pl = strlen(path);
@@ -291,16 +296,24 @@ const char *u4_redirect(const char *path, char *buf, size_t bufsz) {
       "/bin", "/sbin", "/var", "/run", "/mnt", "/opt", "/home", "/root",
       "/media", "/srv", "/boot", "/data", "/sdcard", "/system", NULL};
   if (path && path[0] == '/' && path[1]) {
+    /* a path already inside the configured save dir is intentional and
+     * must never be re-relativized against the cwd */
+    const char *sd = u4_paths_save_dir();
+    size_t sdl = sd ? strlen(sd) : 0;
+    int under_save = sdl > 0 && strncmp(path, sd, sdl) == 0 &&
+                     (path[sdl] == 0 || path[sdl] == '/');
     int is_sys = 0;
-    for (int i = 0; syspfx[i]; i++) {
-      size_t l = strlen(syspfx[i]);
-      if (strncmp(path, syspfx[i], l) == 0 &&
-          (path[l] == 0 || path[l] == '/')) {
-        is_sys = 1;
-        break;
+    if (!under_save) {
+      for (int i = 0; syspfx[i]; i++) {
+        size_t l = strlen(syspfx[i]);
+        if (strncmp(path, syspfx[i], l) == 0 &&
+            (path[l] == 0 || path[l] == '/')) {
+          is_sys = 1;
+          break;
+        }
       }
     }
-    if (!is_sys) {
+    if (!is_sys && !under_save) {
       snprintf(buf, bufsz, ".%s", path);
       fprintf(stderr, "[redirect] %s -> %s\n", path, buf);
       return buf;
@@ -323,6 +336,22 @@ int u4_open_redirected(const char *path, int flags) {
 int u4_mkdir(const char *path, int mode) {
   char rb[512];
   path = u4_redirect(path, rb, sizeof rb);
+  /* games often create their save tree one level at a time through
+   * mkdir(); under the configured save dir create all parents so a
+   * deep first write cannot fail */
+  const char *sd = u4_paths_save_dir();
+  size_t sdl = sd ? strlen(sd) : 0;
+  if (sdl && strncmp(path, sd, sdl) == 0 && path[sdl] == '/') {
+    char parents[512];
+    if (snprintf(parents, sizeof parents, "%s", path) < (int)sizeof parents) {
+      for (char *p = parents + sdl + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        mkdir(parents, mode);
+        *p = '/';
+      }
+    }
+  }
   return mkdir(path, mode);
 }
 int u4_mkdir_pub(const char *path, int mode) { return u4_mkdir(path, mode); }

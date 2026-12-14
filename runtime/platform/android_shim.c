@@ -29,6 +29,7 @@
 #include "jni_base.h"
 #include "opensles_shim.h"
 #include "u4_config.h"
+#include "u4_paths.h"
 #include "util.h"
 
 /* ---- Screen resolution ---- */
@@ -918,8 +919,13 @@ struct android_app *android_shim_init(void) {
   g_activity.vm = fake_vm;
   g_activity.env = fake_env;
   g_activity.sdkVersion = 24; // Android 7.0
-  g_activity.internalDataPath = "./gamedata";
-  g_activity.externalDataPath = "./gamedata";
+  /* save-dir isolation: the app-data fields Unity reads for its
+   * writable paths point at [paths] save_dir when configured; unset
+   * keeps the historical ./gamedata default (g_save_dir is static and
+   * outlives the activity). */
+  const char *sd = u4_paths_save_dir();
+  g_activity.internalDataPath = sd[0] ? sd : "./gamedata";
+  g_activity.externalDataPath = sd[0] ? sd : "./gamedata";
   g_activity.obbPath = ".";
 
   // Setup app

@@ -29,6 +29,7 @@
 #include "jni_base.h"
 #include "u4_plugin.h"
 #include "../config/u4_config.h"
+#include "u4_paths.h"
 #include "util.h"
 
 #define JNI_VTABLE_SIZE 512
@@ -46,6 +47,7 @@ enum {
   MID_UNKNOWN = 0,
   MID_GET_STORAGE_DIR,
   MID_GET_PACK_NAME,
+  MID_GET_FILES_DIR,
   MID_SET_ACTIVITY,
   MID_ERROR_DIALOG,
   MID_GET_CLASS_LOADER,
@@ -405,6 +407,15 @@ static void *jni_GetMethodID(void *env, void *clazz, const char *name,
   /* Unity Player init needs the package name */
   if (strcmp(name, "getPackageName") == 0)
     return &g_method_tags[MID_GET_PACK_NAME];
+  /* writable app dirs: only claimed when a save dir is configured, so
+   * the default build answers exactly like before */
+  if (u4_paths_save_dir()[0] &&
+      (strcmp(name, "getFilesDir") == 0 ||
+       strcmp(name, "getExternalFilesDir") == 0 ||
+       strcmp(name, "getCacheDir") == 0)) {
+    fprintf(stderr, "[jni] %s -> save dir isolation\n", name);
+    return &g_method_tags[MID_GET_FILES_DIR];
+  }
   if (strcmp(name, "loadClass") == 0)
     return &g_method_tags[MID_LOAD_CLASS];
   if (strcmp(name, "GetDefaultAudioStreamParameters") == 0)
@@ -619,6 +630,11 @@ static void *jni_CallObjectMethod(void *env, void *obj, void *methodID, ...) {
   if (methodID == &g_method_tags[MID_GET_PACK_NAME]) {
     debugPrintf("jni_base:   -> getPackageName = \"%s\"\n", package_name());
     return make_jstring(package_name());
+  }
+  if (methodID == &g_method_tags[MID_GET_FILES_DIR]) {
+    debugPrintf("jni_base:   -> app files dir = \"%s\"\n",
+                u4_paths_save_dir());
+    return make_jstring(u4_paths_save_dir());
   }
   if (methodID == &g_method_tags[MID_GET_LANGUAGE]) {
     return make_jstring("en");
@@ -948,8 +964,10 @@ static void *jni_CallStaticObjectMethod(void *env, void *clazz,
     return u4_obj_with_vtable(input_device_obj);
   }
   if (methodID == &g_method_tags[MID_GET_STORAGE_DIR]) {
-    debugPrintf("jni_base: CallStaticObjectMethod -> getStorageDir = \".\"\n");
-    return make_jstring(".");
+    const char *sd = u4_paths_save_dir();
+    debugPrintf("jni_base: CallStaticObjectMethod -> getStorageDir = \"%s\"\n",
+                sd[0] ? sd : ".");
+    return make_jstring(sd[0] ? sd : ".");
   }
   if (methodID == &g_method_tags[MID_GET_PACK_NAME]) {
     debugPrintf("jni_base: CallStaticObjectMethod -> getPackName = \"%s\"\n",

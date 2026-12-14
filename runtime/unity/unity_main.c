@@ -64,6 +64,7 @@
 #include "u4_plugin.h"
 #include "u4_icall.h"
 #include "cpuinfo_shim.h"
+#include "u4_paths.h"
 #include "../config/u4_config.h"
 
 /* heap arenas: file bytes + segments + slack; Unity .bss is generous */
@@ -1956,6 +1957,7 @@ int main(int argc, char **argv) {
   if (u4_config_init(gamedir) != 0)
     fprintf(stderr, "u4loader: game.ini parse failed (continuing with env defaults)\n");
   u4_cpuinfo_init(); /* before any guest lib: their NEON probes run in ctors */
+  u4_paths_init(); /* before android_shim_init: activity paths + JNI answers */
 
   /* 1. fake android environment (also SDL_Init + gamepad) */
   int compile = argc >= 3 && strcmp(argv[2], "--aot-assembly") == 0;
