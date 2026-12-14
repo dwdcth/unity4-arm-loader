@@ -429,6 +429,8 @@ static void (*u4_time_setfdt)(uint32_t);            /* Time::set_fixedDeltaTime 
 static uint32_t (*u4_time_getfdt)(void);            /* Time::get_fixedDeltaTime (softfp) */
 static uint32_t (*u4_cam_getfarcp)(void *);         /* Camera::get_farClipPlane (softfp) */
 static void (*u4_qs_setlod)(uint32_t);             /* QualitySettings::set_lodBias (softfp) */
+static void (*u4_cam_setocc)(void *, int);         /* Camera::set_useOcclusionCulling */
+static int (*u4_cam_getocc)(void *);               /* Camera::get_useOcclusionCulling */
 static volatile sig_atomic_t last_level = -1;
 
 /* Disable every component named in [fx] disable_components on one
@@ -446,6 +448,24 @@ static void u4_fx_disable_camera(void *go, void *dom, const char *tag) {
     if (effect && u4_effect_enabled(effect)) {
       u4_enable_effect(effect, 0);
       fprintf(stderr, "[display] %s disabled %s\n", tag, effects[i]);
+    }
+  }
+  /* [fx] occlusion_culling: -1 leave the game default, 0 force the
+   * Umbra CPU culling OFF (it is the #1 UnityMain hotspot on the
+   * reference game's battle scene, ~2 ms/frame), 1 force ON. Applied
+   * on the same idempotent camera sweep; only changed cameras log. */
+  {
+    static int mode = -2;
+    if (mode == -2)
+      mode = (int)u4_config_int("fx", "occlusion_culling", -1);
+    if (mode == 0 || mode == 1) {
+      void *cam = u4_real_getcomp(go, u4_mono_strnew(dom, "Camera"));
+      if (cam && u4_cam_getocc && u4_cam_setocc &&
+          u4_cam_getocc(cam) != mode) {
+        u4_cam_setocc(cam, mode);
+        fprintf(stderr, "[fx] cam \"%s\" useOcclusionCulling -> %d\n", tag,
+                mode);
+      }
     }
   }
 }
@@ -989,6 +1009,12 @@ static void u4_add_icall(const char *name, void *fn) {
     } else if (!strcmp(name, "UnityEngine.QualitySettings::set_lodBias") &&
                !u4_qs_setlod) {
       u4_qs_setlod = (void (*)(uint32_t))fn;
+    } else if (!strcmp(name, "UnityEngine.Camera::set_useOcclusionCulling") &&
+               !u4_cam_setocc) {
+      u4_cam_setocc = (void (*)(void *, int))fn;
+    } else if (!strcmp(name, "UnityEngine.Camera::get_useOcclusionCulling") &&
+               !u4_cam_getocc) {
+      u4_cam_getocc = (int (*)(void *))fn;
     } else if (!strcmp(name, "UnityEngine.Object::FindObjectsOfType") &&
                !u4_findobjsof) {
       u4_findobjsof = (void *(*)(void *))fn;
