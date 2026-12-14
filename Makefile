@@ -9,13 +9,38 @@
 # Cross-compilation uses zig cc (-target arm-linux-gnueabihf) against the
 # target device's runtime libraries (lib/ = SDL2/GLES2/EGL/zlib/libgcc
 # fetched from the device, see docs/PORTING-GUIDE.md).
+#
+# VIDEO_BACKEND picks which display backends are compiled in (runtime-
+# switchable through [display] backend / U4_VIDEO_BACKEND, see
+# docs/CONFIG-REFERENCE.md and docs/DMABUF-PROTOCOL.md):
+#   make VIDEO_BACKEND=all    = SDL2 + native DMA-BUF/GBM/DRM (default; the
+#                               dmabuf code dlopens libgbm.so.1/libdrm.so.2
+#                               from the device, no new link-time deps)
+#   make VIDEO_BACKEND=sdl2   = conservative legacy build (SDL2 only,
+#                               u4_display_dmabuf.c excluded entirely)
+#   make VIDEO_BACKEND=dmabuf = pure DMA-BUF video build (zero SDL_INIT_VIDEO
+#                               / SDL_GL_* calls; SDL still drives audio)
+
+VIDEO_BACKEND ?= all
+ifneq ($(VIDEO_BACKEND),$(filter $(VIDEO_BACKEND),all sdl2 dmabuf))
+$(error VIDEO_BACKEND must be one of: all, sdl2, dmabuf)
+endif
 
 CC      := zig cc -target arm-linux-gnueabihf
 HOSTCC  ?= cc
 LIBDIR  ?= lib
 BUILD   := build
 
+ifeq ($(VIDEO_BACKEND),all)
+BACKEND_DEFS := -DU4_HAVE_SDL2=1 -DU4_HAVE_DMABUF=1
+else ifeq ($(VIDEO_BACKEND),sdl2)
+BACKEND_DEFS := -DU4_HAVE_SDL2=1 -DU4_HAVE_DMABUF=0
+else
+BACKEND_DEFS := -DU4_HAVE_SDL2=0 -DU4_HAVE_DMABUF=1
+endif
+
 CFLAGS := -O2 -g -fPIC -fno-omit-frame-pointer -rdynamic -D_GNU_SOURCE \
+    $(BACKEND_DEFS) \
     -Wno-int-conversion -Wno-incompatible-pointer-types \
     -Wno-implicit-function-declaration -Wno-comment \
     -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable
@@ -36,6 +61,7 @@ RUNTIME_SRC := \
     runtime/core/util.c \
     runtime/platform/android_shim.c \
     runtime/platform/egl_shim.c \
+    runtime/platform/u4_display_policy.c \
     runtime/platform/opensles_shim.c \
     runtime/platform/fmod_sdl_audio.c \
     runtime/platform/gamepad_evdev.c \
@@ -52,6 +78,11 @@ RUNTIME_SRC := \
     runtime/unity/partsim.c \
     runtime/unity/prewarm_guard.c \
     runtime/config/u4_config.c
+
+# u4_display_dmabuf.c is excluded completely from the sdl2-only build.
+ifneq ($(VIDEO_BACKEND),sdl2)
+RUNTIME_SRC += runtime/platform/u4_display_dmabuf.c
+endif
 
 .PHONY: all generic example-xkfyz test audit clean
 
@@ -76,7 +107,8 @@ TESTS := $(BUILD)/config_test $(BUILD)/fx_gate_test $(BUILD)/pad_input_test \
          $(BUILD)/dpad_cam_test \
          $(BUILD)/softfp_classify_test $(BUILD)/lvltime_test $(BUILD)/partsim_test \
          $(BUILD)/cpuinfo_test $(BUILD)/touch_test $(BUILD)/paths_test \
-         $(BUILD)/collider_cache_test $(BUILD)/prewarm_guard_test
+         $(BUILD)/collider_cache_test $(BUILD)/prewarm_guard_test \
+         $(BUILD)/display_backend_test
 
 test: $(TESTS)
 	./tests/run_tests.sh
@@ -128,6 +160,10 @@ $(BUILD)/collider_cache_test: tests/collider_cache_test.c runtime/config/u4_conf
 $(BUILD)/prewarm_guard_test: tests/prewarm_guard_test.c runtime/config/u4_config.c
 	@mkdir -p $(BUILD)
 	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/unity -Iruntime/config -Iruntime/core -o $@ $^
+
+$(BUILD)/display_backend_test: tests/display_backend_test.c runtime/platform/u4_display_policy.c runtime/config/u4_config.c
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/platform -Iruntime/config -o $@ $^
 
 # ---- publish audit ----
 audit:

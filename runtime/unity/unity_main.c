@@ -59,6 +59,7 @@
 #include "gamepad_evdev.h"
 #include "touchscreen_evdev.h"
 #include "egl_shim.h"
+#include "u4_display_policy.h" /* U4_HAVE_DMABUF for the self-test hook */
 #include "error.h"
 #include "jni_base.h"
 #include "so_util.h"
@@ -2194,6 +2195,17 @@ int main(int argc, char **argv) {
     fprintf(stderr, "u4loader: game.ini parse failed (continuing with env defaults)\n");
   u4_cpuinfo_init(); /* before any guest lib: their NEON probes run in ctors */
   u4_paths_init(); /* before android_shim_init: activity paths + JNI answers */
+
+#if U4_HAVE_DMABUF
+  /* [display] hardware self-test (U4_DMABUF_SELFTEST=1): runs GBM+EGL+
+   * DMA-BUF export on the render node BEFORE any engine/window work and
+   * exits — a standalone probe for new devices. */
+  {
+    extern int u4_dmabuf_selftest_maybe(void);
+    int st = u4_dmabuf_selftest_maybe();
+    if (st >= 0) return st; /* 0 = PASS, 1 = FAIL */
+  }
+#endif
 
   /* 1. fake android environment (also SDL_Init + gamepad) */
   int compile = argc >= 3 && strcmp(argv[2], "--aot-assembly") == 0;

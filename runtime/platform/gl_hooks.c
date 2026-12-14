@@ -425,9 +425,25 @@ static int g_depth_mask = 1, g_color_mask[4] = {1, 1, 1, 1};
 static unsigned g_depth_func, g_cull_mode, g_blend_src, g_blend_dst, g_blend_src_a, g_blend_dst_a;
 static int g_viewport[4];
 
+/* The engine's window framebuffer: FBO 0 on window-surface backends, the
+ * DMA-BUF ring FBO on the IPC backend. One cached call, zero cost on the
+ * SDL2 path (default_fbo()==0 there). */
+static int u4_fb_is_default(int target) {
+  unsigned df = u4_display_default_fbo();
+  return target == 0 || (df && (unsigned)target == df);
+}
+
 static void my_glBindFramebuffer(unsigned t, unsigned fb) {
   static void(*r)(unsigned,unsigned); if(!r)r=rgl("glBindFramebuffer");
-  if (t == 0x8D40) g_cur_fbo = fb;
+  if (t == 0x8D40) {
+    /* DMA-BUF IPC backend: the window framebuffer is the ring FBO —
+     * redirect so Unity renders seamlessly into the scanout buffer */
+    if (fb == 0) {
+      unsigned df = u4_display_default_fbo();
+      if (df) fb = df;
+    }
+    g_cur_fbo = fb;
+  }
   if (glstats_on()) { g_gst.bindfb++; if (fb == 0) g_gst.bindfb0++; }
   if (gllog_on()) { static int z=0; if(z<60){fprintf(stderr,"[GL] BindFramebuffer(0x%x, fbo=%u)\n",t,fb);z++;} }
   r(t,fb);
@@ -626,7 +642,8 @@ static int u4_splash_vp_fullscreen(int *x, int *y, int *w, int *h) {
   static void (*gi)(unsigned, int *);
   if (!gi) gi = rgl("glGetIntegerv");
   int target = -1;
-  if (!gi || (gi(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &target), target != 0))
+  if (!gi || (gi(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &target),
+              !u4_fb_is_default(target)))
     return 0;
   static int n = 0;
   if (n++ < 12)
@@ -664,7 +681,7 @@ static void my_glViewport(int x,int y,int w,int h){
     static void (*gi)(unsigned, int *);
     if (!gi) gi = rgl("glGetIntegerv");
     if (gi) gi(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &target);
-    if (target == 0 && fb0n < 200)
+    if (u4_fb_is_default(target) && fb0n < 200)
       fprintf(stderr, "[vplog %.2f] FB0 viewport %d,%d %dx%d (screen %dx%d)\n",
               u4_vplog_now(), x, y, w, h, sonic_screen_w, sonic_screen_h), fb0n++;
     else if (target != 0 && othern < 12)
@@ -679,7 +696,7 @@ static void my_glViewport(int x,int y,int w,int h){
     static void (*get_integer)(unsigned, int *);
     if (!get_integer) get_integer = rgl("glGetIntegerv");
     get_integer(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &target);
-    if (target == 0) {
+    if (u4_fb_is_default(target)) {
       static int n = 0;
       if (n++ < 8)
         fprintf(stderr, "[viewport] fix %d,%d,%d,%d -> 0,0,%d,%d\n",

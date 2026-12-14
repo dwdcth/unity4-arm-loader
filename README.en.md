@@ -65,6 +65,12 @@ make example-xkfyz    # + game plugin   -> build/xkfyz_loader
 make test             # host unit tests
 make audit            # publish-leak scan (must be 0 findings)
 
+# display-backend compile switch (default all; runtime-switchable via
+# [display] backend):
+make VIDEO_BACKEND=all     # SDL2 + native DMA-BUF/GBM/DRM (default)
+make VIDEO_BACKEND=sdl2    # conservative legacy build (SDL2 only)
+make VIDEO_BACKEND=dmabuf  # pure DMA-BUF video (zero SDL_INIT_VIDEO/SDL_GL_*)
+
 # 3. package your own Tale of Wuxia APK into a SquashFS handheld directory
 ./examples/xkfyz/pack_from_apk.sh /path/to/your.apk ./game-dist
 ```
@@ -91,6 +97,14 @@ as null or negative): [docs/en/PERFORMANCE-TUNING.md](docs/en/PERFORMANCE-TUNING
 - **Target**: Linux armhf (glibc ≥ 2.31; developed against ROCKNIX
   glibc 2.40), SDL2, GLES2/EGL (Mali Panfrost verified; the EGL shim
   negotiates ES2→ES3 and rejects desktop-GL contexts), evdev gamepads.
+  Optional native display backends: `kmsdrm` (direct GBM+DRM plane
+  scanout, needs DRM master, auto-falls back to SDL2 while a compositor
+  runs) and `dmabuf-ipc` (renders on the GPU render node and hands each
+  frame to an external host as a DMA-BUF fd over a Unix socket — zero
+  Wayland/X11, protocol in
+  [docs/en/DMABUF-PROTOCOL.md](docs/en/DMABUF-PROTOCOL.md)). Both
+  `dlopen` the device's own `libgbm.so.1` / `libdrm.so.2` at runtime, so
+  they add no link-time dependencies.
 - **Build host**: anything `zig cc -target arm-linux-gnueabihf` runs
   on (macOS/Linux). Host unit tests run anywhere with a C compiler.
 - **Games**: Unity 4.x Mono armeabi-v7a NativeActivity titles

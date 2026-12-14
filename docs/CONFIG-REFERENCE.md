@@ -20,6 +20,25 @@
 | `assets_dir` | `assets` | `AAssetManager` shim 对外提供服务的基础目录 |
 | `skip_oncreate` | `1` | `1` = 直接驱动 UnityPlayer JNI 生命周期（跳过 `ANativeActivity_onCreate` 及 NativeActivity ALooper/SDL 输入泵，输入完全由 `gamepad_evdev` 接管）；`0` = 运行经典 NativeActivity 胶水路径 |
 
+## [display]
+
+显示后端选择与回退链。后端在初始化失败时按链自动降级并在日志中说明原因
+（例如 Sway 运行时 `kmsdrm` 拿不到 DRM master，自动落到 `sdl2`/Wayland，
+无任何视觉损伤）。链由 `runtime/platform/u4_display_policy.c` 纯逻辑规划，
+主机单测覆盖（`tests/display_backend_test.c`）。
+
+| 键名 | 默认值 | 说明 |
+|---|---|---|
+| `backend` | `auto` | 起始后端：`auto` / `dmabuf` / `kmsdrm` / `wayland` / `x11` / `sdl2`。`auto` 规则：配置了 `dmabuf_socket` 且固件含 dmabuf → `[dmabuf-ipc, sdl2]`；无 Wayland/X11 且固件含 dmabuf → `[kmsdrm, sdl2-kmsdrm, sdl2]`；否则 `[sdl2]`（或仅 `[kmsdrm]`，当固件不含 SDL2）。`U4_VIDEO_BACKEND` 覆盖此键；未知名称按 `auto` 处理（strict 时视为配置错误，直接失败） |
+| `strict_backend` | `0` | `1` = 只尝试请求的后端，禁用回退链 |
+| `dmabuf_socket` | *(空)* | DMA-BUF IPC 套接字路径（DivKit 类外部硬件层宿主）。设置后 `auto` 优先走 IPC。线上格式见 [DMABUF-PROTOCOL.md](DMABUF-PROTOCOL.md)；`U4_DMABUF_SOCKET` 覆盖 |
+| `drm_device` | *(空)* | DRM 设备覆盖：kmsdrm 后端的 KMS 卡（默认扫描 `/dev/dri/card0..3`），dmabuf-ipc 后端的渲染节点（默认 `/dev/dri/renderD128`）。`U4_DRM_DEVICE` 覆盖 |
+
+编译期可用性由 `make VIDEO_BACKEND=all|sdl2|dmabuf` 决定（默认 `all`，双后端
+齐备且运行时可切换；dmabuf 代码在运行时 `dlopen` 设备上的 `libgbm.so.1` /
+`libdrm.so.2`，不新增链接期依赖）。`sdl2` 构建不含原生 DMA-BUF 代码；
+`dmabuf` 构建不含任何 `SDL_INIT_VIDEO` / `SDL_GL_*` 调用（SDL 仍负责音频）。
+
 ## [video]
 
 | 键名 | 默认值 | 说明 |
@@ -112,6 +131,12 @@ GL 协商（`egl_shim`）：
 - `U4_EXCL_FS=1` — 使用独占全屏而非无边框桌面全屏。
 - `U4_NO_FORCE_GLES=1`、`U4_ALLOW_DESKTOP_GL=1` — 面向特殊图形栈的逃生开关。
 - `U4_SWAPINT=N` — 强制指定交换间隔（swap interval）。
+
+显示后端（`[display]`，详见上文）：
+- `U4_VIDEO_BACKEND=<auto|dmabuf|kmsdrm|wayland|x11|sdl2>` — 覆盖 `[display] backend`（`launch.sh` 亦提供 `--backend=<...>` / `--strict-backend`）。
+- `U4_VIDEO_STRICT=1` — 等价 `[display] strict_backend = 1`。
+- `U4_DMABUF_SOCKET=<path>` — 等价 `[display] dmabuf_socket`。
+- `U4_DMABUF_SELFTEST=1` — 启动即执行 DMA-BUF 硬件自检（GBM+EGL+640×480 BO+FBO 清屏读回+dmabuf 导出，可选向 `U4_DMABUF_SOCKET` 发 3 帧），打印 PASS 后以退出码 0 退出。
 
 诊断与性能分析：
 - `U4_DEBUG=1` — 将详细的 `debugPrintf` 输出至 `debug.log`。

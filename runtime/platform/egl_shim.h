@@ -71,6 +71,16 @@ void egl_shim_present(void);
 void egl_shim_bind_main(void);
 int egl_shim_draw_cached(unsigned mode, int count, unsigned type, const void *indices);
 
+// Display-backend selection (u4_display_policy.h drives the fallback
+// chain; egl_shim owns the iteration). Active backend name for logs.
+const char *egl_shim_backend_name(void);
+// 1 when android_shim should raise SDL_INIT_VIDEO (SDL2 compiled in and
+// the first planned backend is an SDL2 one).
+int u4_display_wants_sdl_video(void);
+// FBO the engine's glBindFramebuffer(0) redirects to (DMA-BUF IPC ring
+// slot; 0 for window-surface backends = FBO 0 is the real backbuffer).
+unsigned u4_display_default_fbo(void);
+
 // Mutex hooks — call from pthread_mutex_lock/unlock wrappers
 // to detect outermost EndCriticalSectionGL and release GL
 void egl_shim_on_mutex_post_lock(void *mutex_id);

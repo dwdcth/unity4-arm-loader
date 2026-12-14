@@ -24,6 +24,29 @@ ints, floats, comma lists.
 | `assets_dir` | `assets` | base directory served by the AAssetManager shims |
 | `skip_oncreate` | `1` | `1` = drive the UnityPlayer JNI lifecycle directly (skip `ANativeActivity_onCreate` and the NativeActivity ALooper/SDL input pump; `gamepad_evdev` owns input); `0` = run the classic NativeActivity glue |
 
+## [display]
+
+Display-backend selection and fallback chain. Backends that fail to
+initialize fall through to the next entry with a logged reason (e.g. while
+Sway runs, `kmsdrm` cannot take DRM master and lands on `sdl2`/Wayland
+with zero visual disturbance). The chain is planned by pure logic in
+`runtime/platform/u4_display_policy.c` and covered by the host unit test
+`tests/display_backend_test.c`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `backend` | `auto` | chain start: `auto` / `dmabuf` / `kmsdrm` / `wayland` / `x11` / `sdl2`. `auto` rules: with a `dmabuf_socket` set and dmabuf compiled in → `[dmabuf-ipc, sdl2]`; headless (no Wayland/X11) with dmabuf → `[kmsdrm, sdl2-kmsdrm, sdl2]`; otherwise `[sdl2]` (or `[kmsdrm]` alone when SDL2 is not compiled in). `U4_VIDEO_BACKEND` overrides this key; unknown names behave like `auto` (a configuration error under strict) |
+| `strict_backend` | `0` | `1` = try only the requested backend, no fallback chain |
+| `dmabuf_socket` | *(empty)* | DMA-BUF IPC socket path (DivKit-style external hardware-plane host). When set, `auto` prefers IPC. Wire format: [DMABUF-PROTOCOL.md](DMABUF-PROTOCOL.md); `U4_DMABUF_SOCKET` overrides |
+| `drm_device` | *(empty)* | DRM device override: KMS card for the kmsdrm backend (default scans `/dev/dri/card0..3`), render node for dmabuf-ipc (default `/dev/dri/renderD128`). `U4_DRM_DEVICE` overrides |
+
+Compile-time availability comes from `make VIDEO_BACKEND=all|sdl2|dmabuf`
+(default `all`: both backends compiled in and runtime-switchable; the
+dmabuf code `dlopen`s the device's `libgbm.so.1` / `libdrm.so.2` at
+runtime, adding no link-time dependencies). The `sdl2` build ships no
+native DMA-BUF code; the `dmabuf` build contains zero `SDL_INIT_VIDEO` /
+`SDL_GL_*` calls (SDL still drives audio).
+
 ## [video]
 
 | Key | Default | Meaning |
@@ -120,6 +143,16 @@ GL negotiation (`egl_shim`):
 - `U4_NO_FORCE_GLES=1`, `U4_ALLOW_DESKTOP_GL=1` — escape hatches for
   exotic stacks.
 - `U4_SWAPINT=N` — force the swap interval.
+
+Display backend (`[display]`, see above):
+- `U4_VIDEO_BACKEND=<auto|dmabuf|kmsdrm|wayland|x11|sdl2>` — overrides
+  `[display] backend` (`launch.sh` also offers `--backend=<...>` /
+  `--strict-backend`).
+- `U4_VIDEO_STRICT=1` — same as `[display] strict_backend = 1`.
+- `U4_DMABUF_SOCKET=<path>` — same as `[display] dmabuf_socket`.
+- `U4_DMABUF_SELFTEST=1` — run the DMA-BUF hardware self-test at startup
+  (GBM+EGL+640x480 BO+FBO clear readback+dmabuf export, optionally 3
+  frames to `U4_DMABUF_SOCKET`), print PASS and exit with status 0.
 
 Diagnostics:
 - `U4_DEBUG=1` — verbose `debugPrintf` to debug.log.

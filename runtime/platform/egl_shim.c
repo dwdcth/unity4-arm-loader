@@ -2,13 +2,28 @@
 #define PORT_WINDOW_TITLE "nextos_port"
 #endif
 /*
- * egl_shim.c -- EGL wrapper backed by SDL2 (OpenGL ES 2.0)
+ * egl_shim.c -- EGL wrapper over a switchable display backend.
  *
- * Each fake EGL context gets a real SDL GL context. We keep a bootstrap
- * context around as the share root so all contexts can share resources.
+ * u4_display_policy.h plans an ordered backend chain ([display] backend +
+ * U4_VIDEO_BACKEND + compile-time availability); this file walks it:
+ *   native KMSDRM / DMA-BUF IPC (u4_display_dmabuf.c) first when planned,
+ *   then the classic SDL2 window (auto / forced driver). Every backend
+ * that fails to initialize falls through to the next with a logged
+ * reason — under a running Sway the native KMS route refuses DRM master
+ * and the loader lands on SDL2/Wayland without a visual glitch.
+ *
+ * In the SDL2 path each fake EGL context gets a real SDL GL context; a
+ * bootstrap context stays around as the share root so all contexts can
+ * share resources. The native paths mirror that structure on a real
+ * EGLDisplay over GBM (shared contexts keep UnityGfxDeviceWorker happy).
  */
 
+#include "egl_shim.h"
+#include "u4_display_policy.h" /* U4_HAVE_SDL2 / U4_HAVE_DMABUF defaults */
+
+#if U4_HAVE_SDL2
 #include <SDL2/SDL.h>
+#endif
 #include <GLES2/gl2.h>
 #include <dirent.h>
 #include <pthread.h>
@@ -18,7 +33,9 @@
 #include <stdio.h>
 #include <unistd.h>
 
-#include "egl_shim.h"
+#if U4_HAVE_DMABUF
+#include "u4_display_dmabuf.h"
+#endif
 #include "gamepad_evdev.h"
 #include "hud_es2.h"
 #include "mesh_cache.h"
@@ -52,6 +69,7 @@ int sonic_screen_w = 1280, sonic_screen_h = 720;
  * p/ a engine ver o guard ESTÁVEL. */
 /* ARM32: o __stack_chk_fail é no-op (imports.c) e a canary bionic vive em outro
  * slot TLS; não precisamos do save/restore aarch64 — chamadas SDL_GL diretas. */
+#if U4_HAVE_SDL2
 static int gl_makecurrent(SDL_Window *w, SDL_GLContext c) {
   int (*f)(SDL_Window *, SDL_GLContext) = &SDL_GL_MakeCurrent;
   return f(w, c);
@@ -60,9 +78,15 @@ static SDL_GLContext gl_createcontext(SDL_Window *w) {
   SDL_GLContext (*f)(SDL_Window *) = &SDL_GL_CreateContext;
   return f(w);
 }
+#endif
 
 typedef struct {
+#if U4_HAVE_SDL2
   SDL_GLContext sdl_context;
+#endif
+#if U4_HAVE_DMABUF
+  void *native_ctx; /* real EGLContext on the GBM display */
+#endif
   EGLBoolean is_pbuffer;
   int cursor_initialized;
   GLuint cursor_program, cursor_buffer;
@@ -74,8 +98,12 @@ typedef struct {
   int id;
 } _egl_context;
 
+static u4_disp_kind_t g_disp_kind = U4_DISP_NONE; /* backend in charge */
+
+#if U4_HAVE_SDL2
 static SDL_Window *egl_window = NULL;
 static SDL_GLContext egl_share_root = NULL;
+#endif
 static pthread_mutex_t egl_context_create_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int frame_count = 0;
 static int next_context_id = 1;
@@ -86,8 +114,25 @@ static _Thread_local _egl_context *current_context = NULL;
 static _Thread_local _egl_context *last_context = NULL;
 static _Thread_local int has_real_gl = 0;
 
-SDL_Window *egl_shim_get_window(void) { return egl_window; }
+struct SDL_Window *egl_shim_get_window(void) {
+#if U4_HAVE_SDL2
+  return egl_window;
+#else
+  return NULL;
+#endif
+}
 
+const char *egl_shim_backend_name(void) { return u4_disp_kind_name(g_disp_kind); }
+
+unsigned u4_display_default_fbo(void) {
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC)
+    return u4_dmabuf_default_fbo();
+#endif
+  return 0;
+}
+
+#if U4_HAVE_SDL2
 /* Lê o GL_VERSION do contexto CURRENT e diz se é GLES (contém "ES"). Usado p/ REJEITAR
    um contexto DESKTOP-GL: no Mesa/Panfrost, pedir ES pode devolver "3.1 Mesa" (desktop) que
    cria OK mas não roda shader GLSL ES -> tela preta. Rejeitando, o loop tenta a próxima
@@ -101,7 +146,7 @@ static int ctx_is_gles(void) {
   return (strstr(v, "ES") != NULL || strstr(v, "es") != NULL);
 }
 
-int egl_shim_create_window(void) {
+static int sdl_window_create(void) {
   /* 🟢 FIX ROCKNIX/Mesa "sem video" (default ON; U4_NO_FORCE_GLES desliga):
      em devices Mesa/Panfrost (ROCKNIX, handhelds RK open-source) o SDL pode devolver
      um contexto OpenGL DESKTOP (GL_VERSION="3.x Mesa", GLSL "1.40") em vez de GLES ->
@@ -342,16 +387,124 @@ int egl_shim_create_window(void) {
   debugPrintf("egl_shim: Context released, ready for game\n");
   return 0;
 }
+#endif /* U4_HAVE_SDL2 */
+
+/* Walk the planned backend chain until one initializes. */
+int egl_shim_create_window(void) {
+  /* U4_RES applies to every backend (native IPC ring honors it too). */
+  {
+    const char *e = sonic_env("U4_RES");
+    int w, h;
+    if (e && sscanf(e, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+      sonic_screen_w = w;
+      sonic_screen_h = h;
+      debugPrintf("egl_shim: U4_RES override %dx%d\n", w, h);
+    }
+  }
+
+  u4_disp_kind_t plan[4];
+  const char *req_name = "auto";
+  int n = u4_display_env_plan(plan, &req_name);
+  {
+    fprintf(stderr, "[display] backend=%s (requested) -> chain:", req_name);
+    if (n <= 0)
+      fprintf(stderr, " (empty)");
+    for (int i = 0; i < n; i++)
+      fprintf(stderr, " %s", u4_disp_kind_name(plan[i]));
+    fprintf(stderr, "\n");
+  }
+
+  for (int i = 0; i < n; i++) {
+    u4_disp_kind_t k = plan[i];
+    if (k == U4_DISP_KMSDRM || k == U4_DISP_DMABUF_IPC) {
+#if U4_HAVE_DMABUF
+      int w = 0, h = 0;
+      if (u4_dmabuf_backend_init(k, sonic_screen_w, sonic_screen_h, &w, &h) == 0) {
+        if (w > 0 && h > 0) {
+          sonic_screen_w = w;
+          sonic_screen_h = h;
+        }
+        g_disp_kind = k;
+        window_alpha_bits =
+            0; /* GBM XRGB8888 default; the game reads it as alpha=0 */
+        fprintf(stderr, "[display] backend=%s ACTIVE (native %s %dx%d)\n",
+                u4_disp_kind_name(k), u4_dmabuf_active_name(), sonic_screen_w,
+                sonic_screen_h);
+        return 0;
+      }
+      fprintf(stderr, "[display] backend %s init failed -> next\n",
+              u4_disp_kind_name(k));
+#else
+      fprintf(stderr, "[display] backend %s not compiled in (VIDEO_BACKEND=sdl2)"
+              " -> next\n",
+              u4_disp_kind_name(k));
+#endif
+      continue;
+    }
+
+#if U4_HAVE_SDL2
+    /* SDL2 entry (auto or forced driver) */
+    const char *drv = NULL;
+    if (k == U4_DISP_SDL2_X11) drv = "x11";
+    else if (k == U4_DISP_SDL2_WAYLAND) drv = "wayland";
+    else if (k == U4_DISP_SDL2_KMSDRM) drv = "kmsdrm";
+    {
+      /* preserve a user-provided SDL_VIDEODRIVER across our attempts */
+      static char *saved_drv;
+      static int saved_once;
+      if (!saved_once) {
+        saved_once = 1;
+        const char *u = getenv("SDL_VIDEODRIVER");
+        if (u) saved_drv = strdup(u);
+      }
+      if (drv) setenv("SDL_VIDEODRIVER", drv, 1);
+      else if (saved_drv) setenv("SDL_VIDEODRIVER", saved_drv, 1);
+      else unsetenv("SDL_VIDEODRIVER");
+
+      if (sdl_window_create() == 0) {
+        if (drv && saved_drv) setenv("SDL_VIDEODRIVER", saved_drv, 1);
+        g_disp_kind = k;
+        fprintf(stderr, "[display] backend=%s ACTIVE (SDL2%s, window %dx%d)\n",
+                u4_disp_kind_name(k), drv ? " forced driver" : " auto driver",
+                sonic_screen_w, sonic_screen_h);
+        return 0;
+      }
+      fprintf(stderr, "[display] backend %s init failed -> next\n",
+              u4_disp_kind_name(k));
+      /* drop the video subsystem so the next attempt re-selects cleanly */
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    }
+#else
+    fprintf(stderr, "[display] backend %s not compiled in (VIDEO_BACKEND=dmabuf)"
+            " -> next\n",
+            u4_disp_kind_name(k));
+#endif
+  }
+
+  fprintf(stderr, "[display] NO backend could initialize -> SEM VIDEO\n");
+  return -1;
+}
 
 /* Modelo GLSurfaceView (Sonic/fox): a engine NÃO cria contexto EGL próprio —
    assume o contexto já current (o GLSurfaceView faria isso). Ligar o share-root
    na thread chamadora (a do DrawFrame) p/ as chamadas GL do engine valerem. */
 void egl_shim_bind_main(void) {
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+    if (u4_dmabuf_make_current(u4_dmabuf_share_root())) {
+      has_real_gl = 1;
+      debugPrintf("egl_shim: native share-root current (GLSurfaceView)\n");
+    }
+    return;
+  }
+#endif
+#if U4_HAVE_SDL2
   if (egl_window && egl_share_root) {
     gl_makecurrent(egl_window, egl_share_root);
     has_real_gl = 1;
     debugPrintf("egl_shim: share-root current na thread principal (GLSurfaceView)\n");
   }
+#endif
 }
 
 /* --- Mutex hooks (called from imports.c pthread wrappers) --- */
@@ -368,6 +521,21 @@ int egl_shim_ensure_current(void) {
   if (has_real_gl)
     return 1;
   _egl_context *ctx = current_context ? current_context : last_context;
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+    if (!ctx || !ctx->native_ctx)
+      return 0;
+    if (u4_dmabuf_make_current(ctx->native_ctx)) {
+      has_real_gl = 1;
+      current_context = ctx;
+      debugPrintf("egl_shim: restored current context [tid=%lx] [ctx_id=%d]\n",
+                  (unsigned long)pthread_self(), ctx->id);
+      return 1;
+    }
+    return 0;
+  }
+#endif
+#if U4_HAVE_SDL2
   if (!egl_window || !ctx || !ctx->sdl_context)
     return 0;
 
@@ -382,6 +550,7 @@ int egl_shim_ensure_current(void) {
 
   debugPrintf("egl_shim: failed to restore current context [tid=%lx] [ctx_id=%d]: %s\n",
               (unsigned long)pthread_self(), ctx->id, SDL_GetError());
+#endif
   return 0;
 }
 
@@ -404,6 +573,14 @@ EGLBoolean egl_shim_Initialize(EGLDisplay dpy, EGLint *major, EGLint *minor) {
 EGLBoolean egl_shim_Terminate(EGLDisplay dpy) {
   (void)dpy;
   debugPrintf("egl_shim: eglTerminate()\n");
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+    u4_dmabuf_backend_shutdown();
+    g_disp_kind = U4_DISP_NONE;
+    return EGL_TRUE;
+  }
+#endif
+#if U4_HAVE_SDL2
   if (egl_share_root) {
     SDL_GL_DeleteContext(egl_share_root);
     egl_share_root = NULL;
@@ -412,6 +589,7 @@ EGLBoolean egl_shim_Terminate(EGLDisplay dpy) {
     SDL_DestroyWindow(egl_window);
     egl_window = NULL;
   }
+#endif
   return EGL_TRUE;
 }
 
@@ -453,6 +631,22 @@ EGLContext egl_shim_CreateContext(EGLDisplay dpy, EGLConfig config,
     return EGL_NO_CONTEXT;
 
   pthread_mutex_lock(&egl_context_create_mutex);
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+    c->native_ctx = u4_dmabuf_create_context(u4_dmabuf_share_root());
+    pthread_mutex_unlock(&egl_context_create_mutex);
+    if (!c->native_ctx) {
+      debugPrintf("egl_shim: native eglCreateContext FAILED\n");
+      free(c);
+      return EGL_NO_CONTEXT;
+    }
+    c->id = next_context_id++;
+    debugPrintf("egl_shim: eglCreateContext(share=%p) -> native %p [ctx_id=%d]\n",
+                share_context, c->native_ctx, c->id);
+    return (EGLContext)c;
+  }
+#endif
+#if U4_HAVE_SDL2
   SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
   if (egl_share_root)
     gl_makecurrent(egl_window, egl_share_root);
@@ -472,6 +666,11 @@ EGLContext egl_shim_CreateContext(EGLDisplay dpy, EGLConfig config,
   debugPrintf("egl_shim: eglCreateContext(share=%p) -> %p [ctx_id=%d]\n",
               share_context, c, c->id);
   return (EGLContext)c;
+#else
+  pthread_mutex_unlock(&egl_context_create_mutex);
+  free(c);
+  return EGL_NO_CONTEXT;
+#endif
 }
 
 EGLBoolean egl_shim_MakeCurrent(EGLDisplay dpy, EGLSurface draw,
@@ -485,11 +684,18 @@ EGLBoolean egl_shim_MakeCurrent(EGLDisplay dpy, EGLSurface draw,
   /* === UNBIND === */
   if (context == NULL || draw == NULL) {
     current_context = NULL;
+#if U4_HAVE_DMABUF
+    if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+      u4_dmabuf_make_current(NULL);
+    } else
+#endif
+#if U4_HAVE_SDL2
     if (egl_window) {
       gl_makecurrent(egl_window, NULL);
       /* debugPrintf("egl_shim: GL released [tid=%lx] reason=eglMakeCurrent(NULL)\n",
                     (unsigned long)pthread_self()); */
     }
+#endif
     has_real_gl = 0;
     return EGL_TRUE;
   }
@@ -499,6 +705,28 @@ EGLBoolean egl_shim_MakeCurrent(EGLDisplay dpy, EGLSurface draw,
   current_context = context;
   last_context = context;
 
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+    if (!context->native_ctx)
+      return EGL_TRUE;
+    if (u4_dmabuf_make_current(context->native_ctx)) {
+      has_real_gl = 1;
+      {
+        static const char *si = (const char *)-1;
+        if (si == (const char *)-1) si = sonic_env("U4_SWAPINT");
+        if (si && !context->swapint_applied) {
+          context->swapint_applied = 1;
+          u4_dmabuf_swap_interval(atoi(si));
+        }
+      }
+    } else {
+      has_real_gl = 0;
+      debugPrintf("egl_shim: MakeCurrent native FAILED [ctx_id=%d]\n", context->id);
+    }
+    return EGL_TRUE;
+  }
+#endif
+#if U4_HAVE_SDL2
   if (!egl_window || !context->sdl_context)
     return EGL_TRUE;
 
@@ -527,6 +755,7 @@ EGLBoolean egl_shim_MakeCurrent(EGLDisplay dpy, EGLSurface draw,
                 mc, is_window ? "WINDOW" : "PBUFFER",
                 (unsigned long)pthread_self(), context->id, SDL_GetError());
   }
+#endif /* U4_HAVE_SDL2 */
 
   return EGL_TRUE;
 }
@@ -588,11 +817,21 @@ static void perf_note_present(_egl_context *ctx) {
 /* Present do nosso loop (modelo GLSurfaceView: engine desenha em DrawFrame, NÓS
    damos o swap, como o GLSurfaceView faz após onDrawFrame). */
 void egl_shim_present(void) {
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+    if (has_real_gl) sonic_maybe_screenshot();
+    u4_dmabuf_present();
+    perf_note_present(NULL);
+    return;
+  }
+#endif
+#if U4_HAVE_SDL2
   if (egl_window) {
     if (has_real_gl) sonic_maybe_screenshot();
     SDL_GL_SwapWindow(egl_window);
     perf_note_present(NULL);
   }
+#endif
 }
 
 /* Small pointer in framebuffer pixels. The tip at (0,0) is the A-button
@@ -669,7 +908,11 @@ static void draw_cursor(_egl_context *ctx) {
     if (active[i]) glDisable(caps[i]);
   }
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  { /* window framebuffer = FBO 0 on window backends, the DMA-BUF ring FBO
+     * on the IPC backend (gl_hooks redirects the engine the same way) */
+    unsigned df = u4_display_default_fbo();
+    glBindFramebuffer(GL_FRAMEBUFFER, df ? df : 0);
+  }
   glViewport(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
   U4PadState pad = u4_pad_snapshot();
   static int trace_cursor = -1;
@@ -707,6 +950,28 @@ int egl_shim_draw_cached(unsigned mode, int count, unsigned type, const void *in
 
 EGLBoolean egl_shim_SwapBuffers(EGLDisplay dpy, EGLSurface surface) {
   (void)dpy; (void)surface;
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+    if (has_real_gl && current_context && !current_context->is_pbuffer) {
+      draw_cursor(current_context);
+      sonic_maybe_screenshot();
+      u4_dmabuf_present();
+      perf_note_present(current_context);
+      u4_glstats_tick();
+      int fc = ++frame_count;
+      (void)fc;
+    } else {
+      static int noswap_log = 0;
+      if (noswap_log < 3) {
+        debugPrintf("egl_shim: SwapBuffers SKIPPED (no real GL) [tid=%lx]\n",
+                    (unsigned long)pthread_self());
+        noswap_log++;
+      }
+    }
+    return EGL_TRUE;
+  }
+#endif
+#if U4_HAVE_SDL2
   if (!egl_window) return EGL_TRUE;
 
   if (has_real_gl && current_context && !current_context->is_pbuffer) {
@@ -729,6 +994,7 @@ EGLBoolean egl_shim_SwapBuffers(EGLDisplay dpy, EGLSurface surface) {
       noswap_log++;
     }
   }
+#endif /* U4_HAVE_SDL2 */
   return EGL_TRUE;
 }
 
@@ -742,6 +1008,19 @@ EGLBoolean egl_shim_DestroyContext(EGLDisplay dpy, EGLContext ctx) {
   (void)dpy;
   _egl_context *context = (_egl_context *)ctx;
   if (context) {
+#if U4_HAVE_DMABUF
+    if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+      if (current_context == context) {
+        current_context = NULL;
+        has_real_gl = 0;
+      }
+      if (last_context == context) last_context = NULL;
+      u4_dmabuf_destroy_context(context->native_ctx);
+      free(context);
+      return EGL_TRUE;
+    }
+#endif
+#if U4_HAVE_SDL2
     int bound = context->sdl_context && SDL_GL_GetCurrentContext() == context->sdl_context;
     if (bound) {
       glDeleteBuffers(1, &context->hud.buffer);
@@ -757,6 +1036,7 @@ EGLBoolean egl_shim_DestroyContext(EGLDisplay dpy, EGLContext ctx) {
     if (context->sdl_context)
       SDL_GL_DeleteContext(context->sdl_context);
     free(context);
+#endif
   }
   return EGL_TRUE;
 }
@@ -789,6 +1069,20 @@ EGLBoolean egl_shim_GetConfigAttrib(EGLDisplay dpy, EGLConfig config,
 
 EGLint egl_shim_GetError(void) { return EGL_SUCCESS; }
 
+/* Backend-specific GL/EGL extension resolver (SDL2 or EGL). */
+static void *disp_proc_address(const char *procname) {
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC)
+    return u4_dmabuf_proc_address(procname);
+#endif
+#if U4_HAVE_SDL2
+  return SDL_GL_GetProcAddress(procname);
+#else
+  (void)procname;
+  return NULL;
+#endif
+}
+
 void *egl_shim_GetProcAddress(const char *procname) {
   /* Override GL: a engine resolve glGetString via procaddress; devolvemos NOSSA
    * versão (strings curtas) p/ evitar stack-smash com a lista de extensões do Mali. */
@@ -796,7 +1090,7 @@ void *egl_shim_GetProcAddress(const char *procname) {
   void *ov = u4_gl_proc_override(procname);
   if (ov) { debugPrintf("egl_shim: proc override %s\n", procname); return ov; }
 
-  void *ptr = SDL_GL_GetProcAddress(procname);
+  void *ptr = disp_proc_address(procname);
   if (ptr) return ptr;
 
   size_t len = strlen(procname);
@@ -805,7 +1099,7 @@ void *egl_shim_GetProcAddress(const char *procname) {
     if (len - 3 < sizeof(stripped)) {
       memcpy(stripped, procname, len - 3);
       stripped[len - 3] = '\0';
-      ptr = SDL_GL_GetProcAddress(stripped);
+      ptr = disp_proc_address(stripped);
       if (ptr) return ptr;
     }
   }
@@ -837,7 +1131,15 @@ EGLBoolean egl_shim_SwapInterval(EGLDisplay dpy, EGLint interval) {
   const char *f = sonic_env("U4_SWAPINT");
   if (f) interval = atoi(f);
   debugPrintf("egl_shim: SwapInterval(%d)%s\n", (int)interval, f ? " [forçado]" : "");
+#if U4_HAVE_DMABUF
+  if (g_disp_kind == U4_DISP_KMSDRM || g_disp_kind == U4_DISP_DMABUF_IPC) {
+    u4_dmabuf_swap_interval(interval);
+    return EGL_TRUE;
+  }
+#endif
+#if U4_HAVE_SDL2
   SDL_GL_SetSwapInterval(interval);
+#endif
   return EGL_TRUE;
 }
 

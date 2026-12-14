@@ -29,6 +29,7 @@ run touch_test
 run paths_test
 run collider_cache_test
 run prewarm_guard_test
+run display_backend_test
 
 # lvltime: scenario matrix; macOS asserts the graceful-disable path,
 # Linux additionally covers the sampler.

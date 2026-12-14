@@ -29,6 +29,7 @@
 #include "jni_base.h"
 #include "opensles_shim.h"
 #include "u4_config.h"
+#include "u4_display_policy.h" /* U4_HAVE_SDL2 / u4_display_wants_sdl_video */
 #include "u4_paths.h"
 #include "util.h"
 
@@ -956,9 +957,16 @@ struct android_app *android_shim_init(void) {
   g_app.inputPollSource.app = &g_app;
   g_app.inputPollSource.process = process_input;
 
-  // Initialize SDL
+  // Initialize SDL. Video only when an SDL2 backend may drive it: with a
+  // native-first plan (kmsdrm / dmabuf-ipc) we skip SDL_INIT_VIDEO — the
+  // DMA-BUF IPC path then runs with zero Wayland/X11, and if the native
+  // backend fails the egl_shim fallback raises the video subsystem itself.
   unity_player_input = u4_skip_oncreate();
-  Uint32 flags = SDL_INIT_VIDEO | SDL_INIT_AUDIO;
+  Uint32 flags = SDL_INIT_AUDIO;
+#if U4_HAVE_SDL2
+  if (u4_display_wants_sdl_video())
+    flags |= SDL_INIT_VIDEO;
+#endif
   if (!unity_player_input) flags |= SDL_INIT_GAMECONTROLLER;
   if (SDL_Init(flags) < 0) {
     fatal_error("android_shim: SDL_Init failed: %s\n", SDL_GetError());
@@ -989,7 +997,10 @@ ANativeActivity *android_shim_get_activity(void) {
 
 /* show/center the virtual cursor once the window exists */
 void android_shim_center_cursor(void) {
-  SDL_ShowCursor(SDL_ENABLE);
+#if U4_HAVE_SDL2
+  if (u4_display_wants_sdl_video())
+    SDL_ShowCursor(SDL_ENABLE);
+#endif
   g_cursor_x = SCREEN_WIDTH * 0.5f;
   g_cursor_y = SCREEN_HEIGHT * 0.5f;
 }

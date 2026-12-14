@@ -20,6 +20,21 @@ export U4_SKIP_ONCREATE=${U4_SKIP_ONCREATE:-1}
 # U4_SAVE_DIR=/storage/saves/xkfyz to redirect all game writes there
 # instead of the game dir.
 
+# Display backend selection (see [display] in game.ini):
+#   --backend=<auto|dmabuf|kmsdrm|wayland|x11|sdl2>  forces the chain start
+#   --strict-backend                                  disables the fallback
+# Without these the game.ini [display] keys (or U4_VIDEO_BACKEND) rule.
+BACKEND=""
+STRICT=""
+for a in "$@"; do
+  case "$a" in
+    --backend=*) BACKEND="${a#--backend=}" ;;
+    --strict-backend) STRICT=1 ;;
+  esac
+done
+[ -n "$BACKEND" ] && export U4_VIDEO_BACKEND="$BACKEND"
+[ -n "$STRICT" ] && export U4_VIDEO_STRICT=1
+
 # Prefer data-aot.sqsh (includes precompiled AOT images) over data.sqsh.
 SQSH=""
 if [ -f "./data-aot.sqsh" ]; then

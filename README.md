@@ -44,6 +44,11 @@ make example-xkfyz    # 附带游戏插件   -> build/xkfyz_loader
 make test             # 宿主机单元测试
 make audit            # 发布防泄漏审计（必须 0 告警）
 
+# 显示后端编译开关（默认 all，运行时经 [display] backend 切换）：
+make VIDEO_BACKEND=all     # SDL2 + 原生 DMA-BUF/GBM/DRM（默认，运行时可切换）
+make VIDEO_BACKEND=sdl2    # 保守传统构建（仅 SDL2）
+make VIDEO_BACKEND=dmabuf  # 纯 DMA-BUF 视频构建（零 SDL_INIT_VIDEO/SDL_GL_*）
+
 # 3. 将你自备的正版《侠客风云传》APK 一键打包为掌机 SquashFS 目录
 ./examples/xkfyz/pack_from_apk.sh /path/to/your.apk ./game-dist
 ```
@@ -63,7 +68,7 @@ make audit            # 发布防泄漏审计（必须 0 告警）
 
 ## 支持平台
 
-- **目标设备**：Linux armhf（glibc ≥ 2.31；基于 ROCKNIX glibc 2.40 开发验证）、SDL2、GLES2/EGL（已验证 Mali Panfrost；EGL shim 会自动协商 ES2→ES3 并拒绝桌面 OpenGL 上下文）、evdev 手柄。
+- **目标设备**：Linux armhf（glibc ≥ 2.31；基于 ROCKNIX glibc 2.40 开发验证）、SDL2、GLES2/EGL（已验证 Mali Panfrost；EGL shim 会自动协商 ES2→ES3 并拒绝桌面 OpenGL 上下文）、evdev 手柄。可选原生显示后端：`kmsdrm`（GBM+DRM 直接扫描输出，需 DRM master，运行合成器时自动回退 SDL2）与 `dmabuf-ipc`（渲染节点出帧、DMA-BUF fd 经 Unix 套接字交给外部宿主，零 Wayland/X11，协议见 [docs/DMABUF-PROTOCOL.md](docs/DMABUF-PROTOCOL.md)）——两者在运行时 `dlopen` 设备自带的 `libgbm.so.1` / `libdrm.so.2`，不新增链接依赖。
 - **构建宿主机**：支持 `zig cc -target arm-linux-gnueabihf` 的任意系统（macOS / Linux）。宿主机单元测试只需标准 C 编译器即可运行。
 - **目标游戏**：Unity 4.x Mono `armeabi-v7a` NativeActivity 游戏（基于 Unity 4.7.2f1 开发）。Unity 4.7 特有偏移量已隔离并在移植指南中单独说明。
 
