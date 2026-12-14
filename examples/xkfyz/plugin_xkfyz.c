@@ -45,10 +45,21 @@
 #define BF_TAG_BASE 0x1000
 static int bf_tag_of(const char *name, const char *sig);
 
-static void *bf_jni_method_id(const char *name, const char *sig) {
+/* Only answer on the game's own channel classes — generic names like
+ * "init"/"onResume" exist on engine-relevant Java classes too. */
+static int is_bfsdk_class(const char *class_name) {
+  return class_name && (strstr(class_name, "bfsdk") ||
+                        strstr(class_name, "BFSdk") ||
+                        strstr(class_name, "bianfeng"));
+}
+
+static void *bf_jni_method_id(const char *class_name, const char *name,
+                              const char *sig) {
+  if (!is_bfsdk_class(class_name))
+    return NULL;
   int t = bf_tag_of(name, sig);
   if (t)
-    fprintf(stderr, "[BFSdk] method %s%s -> tag 0x%x\n", name,
+    fprintf(stderr, "[BFSdk] %s.%s%s -> tag 0x%x\n", class_name, name,
             sig ? sig : "", t);
   return t ? (void *)(uintptr_t)(BF_TAG_BASE + t) : NULL;
 }

@@ -34,9 +34,13 @@ typedef struct u4_plugin {
   /* A game SDK / channel class (anything the C# side reaches through
    * AndroidJavaObject) needs a bespoke JNI answer. Called from the fake
    * JNIEnv on every GetMethodID whose (name, sig) was NOT matched by the
-   * built-in Unity/Android surface. Return a stable pointer to hand back
-   * as the method ID, or NULL to fall through to the generic tag. */
-  void *(*jni_method_id)(const char *name, const char *sig);
+   * built-in Unity/Android surface. class_name is the FindClass-registered
+   * name of the receiver (NULL when unknown) — SCOPE YOUR ANSWER TO YOUR
+   * GAME'S OWN CLASSES or you will shadow engine-relevant Java methods
+   * that happen to share a name. Return a stable pointer to hand back as
+   * the method ID, or NULL to fall through to the generic tag. */
+  void *(*jni_method_id)(const char *class_name, const char *name,
+                         const char *sig);
 
   /* Called before the generic Call*Method dispatch. kind is 'O' object,
    * 'I' int, 'F' float, 'B' boolean, 'V' void, 'S' static-object,

@@ -422,9 +422,11 @@ static void *jni_GetMethodID(void *env, void *clazz, const char *name,
     return &g_method_tags[MID_GET_COUNTRY];
   /* plugin first: game SDK / channel classes get their own method IDs */
   if (u4_plugin_impl.jni_method_id) {
-    void *mid = u4_plugin_impl.jni_method_id(name, sig);
+    void *mid = u4_plugin_impl.jni_method_id(u4_class_name(clazz), name, sig);
     if (mid) {
-      fprintf(stderr, "[jni] plugin method id: %s%s\n", name, sig ? sig : "");
+      fprintf(stderr, "[jni] plugin method id: %s.%s%s\n",
+              u4_class_name(clazz) ? u4_class_name(clazz) : "?", name,
+              sig ? sig : "");
       return mid;
     }
   }
@@ -457,7 +459,7 @@ static void *jni_GetStaticMethodID(void *env, void *clazz, const char *name,
     return &g_method_tags[MID_GET_DEFAULT_LOCALE];
   /* plugin first for statics too */
   if (u4_plugin_impl.jni_method_id) {
-    void *mid = u4_plugin_impl.jni_method_id(name, sig);
+    void *mid = u4_plugin_impl.jni_method_id(u4_class_name(clazz), name, sig);
     if (mid) return mid;
   }
   return &g_method_tags[MID_GENERIC];
