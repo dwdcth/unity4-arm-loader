@@ -50,6 +50,7 @@ RUNTIME_SRC := \
     runtime/unity/fx_gate.c \
     runtime/unity/lvltime.c \
     runtime/unity/partsim.c \
+    runtime/unity/prewarm_guard.c \
     runtime/config/u4_config.c
 
 .PHONY: all generic example-xkfyz test audit clean
@@ -75,7 +76,7 @@ TESTS := $(BUILD)/config_test $(BUILD)/fx_gate_test $(BUILD)/pad_input_test \
          $(BUILD)/dpad_cam_test \
          $(BUILD)/softfp_classify_test $(BUILD)/lvltime_test $(BUILD)/partsim_test \
          $(BUILD)/cpuinfo_test $(BUILD)/touch_test $(BUILD)/paths_test \
-         $(BUILD)/collider_cache_test
+         $(BUILD)/collider_cache_test $(BUILD)/prewarm_guard_test
 
 test: $(TESTS)
 	./tests/run_tests.sh
@@ -123,6 +124,10 @@ $(BUILD)/partsim_test: tests/partsim_test.c runtime/unity/partsim.c
 $(BUILD)/collider_cache_test: tests/collider_cache_test.c runtime/config/u4_config.c runtime/core/u4_paths.c
 	@mkdir -p $(BUILD)
 	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/unity -Iruntime/config -Iruntime/core -o $@ $^ -lpthread
+
+$(BUILD)/prewarm_guard_test: tests/prewarm_guard_test.c runtime/config/u4_config.c
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -D_GNU_SOURCE -O2 -Iruntime/unity -Iruntime/config -Iruntime/core -o $@ $^
 
 # ---- publish audit ----
 audit:

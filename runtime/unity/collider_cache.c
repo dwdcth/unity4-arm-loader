@@ -616,9 +616,9 @@ static int cc_in_bl_range(uintptr_t stub, uintptr_t from) {
  * load_stage, only the text range was hardened to RX); fall back to a
  * hinted anonymous page.
  * SHARED-PAGE PROTOCOL: this file owns arena offset +0x2000 (bytes
- * 0..32 of that page, two 8-byte stubs). Any future hook must pick the
- * next free 0x1000 slot up (+0x3000 is free again since the prewarm
- * guard was removed) — the arena tail is never grown dynamically. */
+ * 0..32 of that page, two 8-byte stubs); prewarm_guard.c takes +0x3000.
+ * Any future hook must pick the next free 0x1000 slot up — the arena
+ * tail is never grown dynamically. */
 static void *cc_alloc_trampoline(uintptr_t bl_a, uintptr_t bl_b) {
   if (data_base && data_size && data_size < (64u << 20)) {
     uintptr_t t = (uintptr_t)data_base + ((data_size + 0xfff) & ~(uintptr_t)0xfff) + 0x2000;

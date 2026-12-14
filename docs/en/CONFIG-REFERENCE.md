@@ -48,6 +48,7 @@ ints, floats, comma lists.
 | Key | Default | Meaning |
 |---|---|---|
 | `max` | `150` | `ParticleSystem.maxParticles` clamp + rate rescale + one-shot backlog clear; `0` disables the pass |
+| `skip_prewarm` | `0` | skip the Shuriken `Play()`-automatic prewarm (`Simulate(0.0f, true)` with `prewarm=1 && dt=0`): the original call only computes `maxLifetime`; the heavy work is Simulate's fixed-step module loop afterwards (per-curve evaluation at `fixedDeltaTime=0.02s`). The skip zeroes the handed-back duration so that loop runs 0 iterations and playback starts normally next frame. Diagnostics (`out_dt` stats + per-call lines) print on both arms for A/B comparison. Measured on the X35S (interleaved lvl26 A/B ×2 pairs, warm collider cache): `skip=1` neutralized 18 of 22 calls (240~270s of accumulated fast-forward requests), yet the `lvl 1->26` load frame went 6408.9→6517.6ms / 6608.9→6652.3ms — no gain (slightly worse, within noise), steady FPS ~54 on both arms, so the default `0` keeps engine behavior |
 
 ## [timing]
 
