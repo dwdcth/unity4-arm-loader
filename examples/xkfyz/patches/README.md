@@ -1,46 +1,32 @@
-# patches -- optional AOT dialog-load accelerator
+**简体中文** | [English](README.en.md)
 
-The game's town dialog loading runs a linear string scan over
-`ClickMapTalkTypeNode` tables on UnityMain (measured 6.2 s per scene
-entry on the RK3566). Mono AOT-compiling `Assembly-CSharp.dll` alone did
-not help -- the scan is interpreted IL inside the AOT image.
+# patches — 可选的 AOT 对话加载加速器
 
-## What lives here
+游戏在城镇对话加载阶段会在 `UnityMain` 线程上对 `ClickMapTalkTypeNode` 表执行线性字符串扫描（RK3566 上实测每次进入场景耗时 6.2 秒）。仅对 `Assembly-CSharp.dll` 做 Mono AOT 编译并无改善——因为该扫描循环在 AOT 镜像中仍走解释执行 IL。
 
-- `maptalk.c` -- an arm32 hash-table lookup (`xk_lookup`) replacing the
-  linear scan. No libc, no division, no stored pointers; all reads are
-  little-endian byte-wise. Returns the matched node, NULL on a normal
-  miss, or `(void*)1` on any anomaly (caller falls back to the original
-  loop).
-- `build_maptalk.py` -- builds `maptalk-fast.so` from **your own**
-  extracted `Assembly-CSharp.dll`: disassembles the original method with
-  the system assembler, splices in a call to `xk_lookup`, and compiles
-  the result with `zig cc -target arm-linux-gnueabihf`.
+## 目录内容
 
-## Build (on your own extracted DLL)
+- `maptalk.c` — 用 ARM32 哈希表查找（`xk_lookup`）替代原线性扫描。零 libc 依赖、无除法指令、无静态存储指针；所有读取均采用小端按字节访问。命中时返回对应节点，正常未命中返回 `NULL`，遇到任何异常则返回 `(void*)1`（调用方立即回退到原始循环）。
+- `build_maptalk.py` — 基于**你自己**提取的 `Assembly-CSharp.dll` 构建 `maptalk-fast.so`：借助系统汇编器反汇编原方法、织入对 `xk_lookup` 的调用，并使用 `zig cc -target arm-linux-gnueabihf` 编译产物。
+
+## 构建（基于你自备的提取 DLL）
 
 ```sh
-pip install capstone   # disassembler used by build_maptalk.py
+pip install capstone   # build_maptalk.py 所需的反汇编库
 python3 build_maptalk.py /path/to/your/game/assets/bin/Data/Managed/Assembly-CSharp.dll
 # -> maptalk-fast.so
 ```
 
-## Install
+## 安装
 
-Copy `maptalk-fast.so` into the game dir. With `[mono] aot_extra = 1`
-(default) the loader's dlopen shim serves it over the in-image
-`Assembly-CSharp.dll.so`; a bad image falls back to the game's own AOT
-(JIT degrade path) -- a perf no-op, never a crash.
+将 `maptalk-fast.so` 复制到游戏目录。在默认 `[mono] aot_extra = 1` 下，加载器的 `dlopen` shim 会将其覆盖提供给镜像内的 `Assembly-CSharp.dll.so`；若镜像损坏，会自动回退至游戏自带的 AOT（或 JIT 降级路径）——最多失去加速效果，绝不会崩溃。
 
-Measured effect: dialog scene entry 6.2 s -> 1.5 s.
+实测效果：对话密集场景切入耗时从 6.2 秒降至 1.5 秒。
 
-## Verify on device
+## 设备端验证
 
-`tools/sqsh_pack_verify.sh` (adapted with your build's hashes) can bind
-`maptalk-fast.so` over the image's AOT inside a private mount namespace
-so rollback = simply relaunch without it.
+`tools/sqsh_pack_verify.sh`（填入你本次构建的哈希后）可在私有挂载命名空间内将 `maptalk-fast.so` 绑定挂载覆盖到镜像内的 AOT 文件上，因此只需不带该文件重启即可零风险回滚。
 
-## Legal
+## 法律声明
 
-You run these tools ONLY on a copy of the game YOU legally own. The
-repository ships no game data and no prebuilt `maptalk-fast.so`.
+请**仅在**你合法拥有的游戏副本上运行这些工具。本仓库不附带任何游戏数据，也不提供预编译的 `maptalk-fast.so`。

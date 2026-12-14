@@ -1,5 +1,7 @@
 # Third-Party Notices
 
+> **中文说明**：本文件包含第三方头文件与工具依赖的开源许可声明，法律正文以英文为准。`runtime/include/` 中仅包含用于交叉编译的公开头文件（SDL2、Khronos GLES2/KHR、zlib），不包含目标机运行时库本身；`tools/` 中的 Python 工具依赖（`dnfile`、`dncil`、`UnityPy`、`etcpak`）由用户按需自行安装。
+
 `runtime/include/` ships a minimal set of cross-compilation headers so the
 loader can be built with `zig cc -target arm-linux-gnueabihf` against the
 target device's runtime libraries, without requiring a full sysroot. Their

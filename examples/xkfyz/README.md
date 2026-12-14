@@ -1,137 +1,101 @@
-# 《侠客风云传》(Tale of Wuxia) — Unity 4.7 ARM32 handheld port
+**简体中文** | [English](README.en.md)
 
-A complete, asset-free porting example for the unity4-arm-loader runtime:
-the game runs natively (50–60 FPS) on a Powkiddy X35S class handheld
-(RK3566 / Mali-G52 Panfrost / ROCKNIX / 640×480 / 1 GB RAM) with full
-gamepad play.
+# 《侠客风云传》(Tale of Wuxia) — Unity 4.7 ARM32 掌机移植示例
 
-> **You must own the game.** This repository contains no game data. The
-> port is interoperability engineering: it loads YOUR copy's libraries
-> and assets. Do not ask for or distribute the APK, DLLs, saves or
-> artwork here.
+面向 `unity4-arm-loader` 运行时的完整、零游戏资产移植示例：可在 Powkiddy X35S 级别掌机（RK3566 / Mali-G52 Panfrost / ROCKNIX / 640×480 / 1 GB 内存）上以 50–60 FPS 原生运行，支持完整手柄操控。
 
-## 1. What you need
+> **请先合法拥有本游戏。** 本仓库不包含任何游戏数据。本移植属于互操作性工程：加载的是**你自己的正版副本**中的动态库与资源文件。请勿在此索要或分发 APK、DLL、存档或美术素材。
 
-- A legally obtained copy of the Android APK (TapTap channel,
-  `com.bianfeng.xkdj.taptap`, Unity 4.7.2f1 Mono, armeabi-v7a).
-- A Linux ARM (armhf) handheld with SDL2 + GLES2/EGL and ~1 GB RAM.
-  Developed and measured on: Powkiddy X35S, ROCKNIX (glibc 2.40),
-  640×480 panel, RK3566 (4×A55) with Mali-G52 (Panfrost).
-- zig (for `zig cc -target arm-linux-gnueabihf`) and the target's
-  runtime libraries in `lib/` (see the main README / PORTING-GUIDE).
+## 1. 准备条件
 
-## 2. Build
+- 合法获取的安卓版 APK（TapTap 渠道，`com.bianfeng.xkdj.taptap`，Unity 4.7.2f1 Mono，`armeabi-v7a`）。
+- 支持 SDL2 + GLES2/EGL、约 1 GB 内存的 Linux ARM（armhf）掌机。开发与实测机型：Powkiddy X35S、ROCKNIX（glibc 2.40）、640×480 屏幕、RK3566（4×A55）+ Mali-G52（Panfrost）。
+- `zig`（用于 `zig cc -target arm-linux-gnueabihf`）以及放入 `lib/` 目录的目标机运行时库（参见[主 README](../../README.md) 与 [移植指南](../../docs/PORTING-GUIDE.md)）。
 
-From the repository root:
+## 2. 编译
+
+在仓库根目录执行：
 
 ```sh
-make example-xkfyz        # -> build/xkfyz_loader (ARM32 binary)
+make example-xkfyz        # -> build/xkfyz_loader (ARM32 可执行文件)
 ```
 
-## 3. Prepare the game directory (recommended: one-command SquashFS packager)
+## 3. 准备游戏目录（推荐：一键 SquashFS 打包脚本）
 
-Run the packager against **your own** APK (requires `python3`, `unzip`,
-and `mksquashfs`; the original APK is preserved untouched):
+使用**你自己**的正版 APK 运行打包脚本（需要 `python3`、`unzip` 与 `mksquashfs`；原始 APK 保持原样不修改）：
 
 ```sh
 ./examples/xkfyz/pack_from_apk.sh /path/to/your-xkfyz.apk ./xkfyz-dist
 ```
 
-This builds `build/xkfyz_loader` (if not built yet), creates an
-MT-enabled `game_core.apk`, extracts `lib/armeabi-v7a/{libunity,libmono,libmain}.so`,
-packs all ~16,500 `assets/bin/Data/` files (with the MT-enabled `mainData`)
-into a single LZ4-compressed SquashFS image (`data.sqsh`), leaves an empty
-`assets/bin/Data/` mountpoint with writable `assets/Config/` outside the
-image, and copies `xkfyz_loader`, `game.ini`, and `launch.sh`:
+脚本会自动编译 `build/xkfyz_loader`（若尚未编译），生成开启多线程渲染（MT）的 `game_core.apk`，提取 `lib/armeabi-v7a/{libunity,libmono,libmain}.so`，将全部约 16,500 个 `assets/bin/Data/` 文件（含已开启多线程渲染的 `mainData`）打包为单个 LZ4 压缩的 SquashFS 镜像（`data.sqsh`），保留空的 `assets/bin/Data/` 挂载点并将可写的 `assets/Config/` 放在镜像外，最后复制 `xkfyz_loader`、`game.ini` 与 `launch.sh`：
 
 ```
 xkfyz-dist/
-  xkfyz_loader            # from make example-xkfyz
-  game.ini                # copy from examples/xkfyz/game.ini
-  launch.sh               # auto-mounts data.sqsh in a private namespace
-  game_core.apk           # MT-enabled APK (original APK preserved)
-  data.sqsh               # LZ4 SquashFS of assets/bin/Data/
+  xkfyz_loader            # 来自 make example-xkfyz
+  game.ini                # 复制自 examples/xkfyz/game.ini
+  launch.sh               # 在私有命名空间内自动挂载 data.sqsh
+  game_core.apk           # 开启多线程渲染的 APK（原始 APK 原样保留）
+  data.sqsh               # assets/bin/Data/ 的 LZ4 SquashFS 镜像
   lib/armeabi-v7a/        # libmono.so, libunity.so, libmain.so
-  assets/bin/Data/        # empty mountpoint for data.sqsh
-  assets/Config/          # writable config / saves outside the image
+  assets/bin/Data/        # data.sqsh 的空挂载点
+  assets/Config/          # 镜像之外的可写配置与存档目录
 ```
 
-Copy `xkfyz-dist/` to your handheld (e.g. `/storage/roms/ports/xkfyz/`)
-and run `./launch.sh`. When `data.sqsh` is present, `launch.sh` mounts it
-read-only inside `unshare -m --propagation private` (and bind-mounts
-`maptalk-fast.so` if present) so nothing leaks into the host namespace on
-exit; if `data.sqsh` is absent, `launch.sh` cleanly falls back to loose
-`assets/bin/Data/` files.
+将 `xkfyz-dist/` 复制到掌机（如 `/storage/roms/ports/xkfyz/`）后运行 `./launch.sh`。当目录中存在 `data.sqsh` 时，`launch.sh` 会在 `unshare -m --propagation private` 中以只读方式挂载该镜像（若存在 `maptalk-fast.so` 也会一并绑定挂载），退出时不会污染宿主机命名空间；若不存在 `data.sqsh`，`launch.sh` 会自动回退到松散的 `assets/bin/Data/` 文件。
 
-Manual loose-file fallback (if you prefer not to use SquashFS):
+手动松散文件部署（如不想使用 SquashFS）：
 
 ```sh
 python3 tools/enable_threaded_rendering.py /path/to/your-xkfyz.apk /storage/roms/ports/xkfyz/game_core.apk
 unzip -o /storage/roms/ports/xkfyz/game_core.apk 'lib/armeabi-v7a/*' 'assets/*' -d /storage/roms/ports/xkfyz/
 ```
 
-Optional performance add-ons (each is a fallback-safe no-op when absent):
+可选性能增强件（缺失时均为安全无副作用的回退）：
 
-- `UnityEngine.dll.so`, `Assembly-CSharp-firstpass.dll.so` — AOT images
-  built with `./xkfyz_loader . --aot-assembly <dll>` (needs
-  `[mono] aot_extra = 1`, the default).
-- `maptalk-fast.so` — dialog accelerator, see `patches/README.md`
-  (scene entry 6.2 s → 1.5 s).
-- `tools/sqsh_pack_verify.sh` — on-device integrity verifier when
-  migrating an existing loose-file install to SquashFS.
+- `UnityEngine.dll.so`、`Assembly-CSharp-firstpass.dll.so` — 通过 `./xkfyz_loader . --aot-assembly <dll>` 构建的 AOT 镜像（需 `[mono] aot_extra = 1`，默认开启）。
+- `maptalk-fast.so` — 对话加载加速器，详见 [patches/README.md](patches/README.md)（场景切入耗时 6.2 s → 1.5 s）。
+- `tools/sqsh_pack_verify.sh` — 将已有松散文件安装迁移至 SquashFS 时的设备端完整性校验脚本。
 
-## 4. Controls (X35S layout)
+## 4. 手柄键位（X35S 布局）
 
-| Input | Action |
+| 输入 | 功能 |
 |---|---|
-| Left stick / D-pad | Move virtual cursor; in town scenes (walk mode) the left stick walks the character via the on-screen joystick |
-| Right stick | Move the cursor (fast pointer) |
-| A (east) | Click / confirm (virtual touch at the cursor) |
-| B (south) | Cancel — injects Esc for battle targeting and closes the topmost open modal panel (settings, save/load, character, bag, quest, skills, shop, etc.) |
-| X / Y (north/west) | Skill shortcuts (in-game skill panel mapping) |
-| L1 / R1 | Next / tab |
-| L2 | Hold to slow the cursor for small UI targets |
-| R2 | Alternative confirm (thumb-free clicks) |
-| R3 (right stick press) | Recenter the cursor |
-| START | Open the in-game settings/save panel (guide overlay is hidden first) |
-| SELECT + START | Exit the game (hold SELECT ≥80 ms + press START, or hold both ≥280 ms in any order) |
-| L/R shoulder + ESC (keyboard) | Exit (frontend fallback) |
+| 左摇杆 / 十字键 | 移动虚拟光标；在城镇场景（行走模式）下，左摇杆通过屏幕虚拟摇杆控制角色移动 |
+| 右摇杆 | 移动光标（快速指针） |
+| A（东） | 点击 / 确认（在光标处触发虚拟触控） |
+| B（南） | 取消 —— 战斗选目标时注入 Esc，并关闭最顶层打开的模态面板（设置、存取档、人物、背包、任务、武学、商店等） |
+| X / Y（北 / 西） | 技能快捷键（映射游戏内技能栏） |
+| L1 / R1 | 下一项 / 切换标签 |
+| L2 | 按住减速光标，便于点选小 UI 目标 |
+| R2 | 备用确认键（无需移动右手拇指即可点击） |
+| R3（按下右摇杆） | 光标回中 |
+| START | 打开游戏内设置/存档面板（先自动隐藏引导遮罩） |
+| SELECT + START | 退出游戏（按住 SELECT ≥80 ms 后按 START，或任意顺序同时按住 ≥280 ms） |
+| L/R 肩键 + ESC（键盘） | 退出（前端回退方式） |
 
-START's menu and B's Esc injection are game-plugin behavior
-(`plugin_xkfyz.c`); remap them there for a different layout.
+START 呼出菜单与 B 键注入 Esc 属于游戏插件行为（`plugin_xkfyz.c`），如需其他布局可在该文件中重新映射。
 
-## 5. Measured performance (X35S, 640×480, defaults from game.ini)
+## 5. 实测性能（X35S，640×480，`game.ini` 默认配置）
 
-| Scene | FPS (port) | Notes |
+| 场景 | FPS（移植版） | 说明 |
 |---|---|---|
-| Boot splash | — | fullscreen via `[video] splash_fix` (`[splash-vp] ... -> 0,0,640,480` in the log) |
-| Main menu | ~59 | `WWW.isDone` forced (`[mono] www_force_done`) so the version-check coroutine finishes |
-| Homestead bedroom (save slot 2) | ~59.6 | |
-| Town outdoors M0005 (save slot 1) | ~52–55 | post-effect disable list + `fixed_dt=0.04` active |
-| Luoyang opening (level 26) | ~52–55 | particle cap `max=150` active (see `[ps] clamped` lines) |
+| 启动开屏 | — | 由 `[video] splash_fix` 实现全屏（日志中可见 `[splash-vp] ... -> 0,0,640,480`） |
+| 主菜单 | ~59 | 强制 `WWW.isDone`（`[mono] www_force_done`）使版本检测协程快速结束 |
+| 逍遥谷居室（存档 2） | ~59.6 | |
+| 城镇室外 M0005（存档 1） | ~52–55 | 后处理禁用列表 + `fixed_dt=0.04` 生效 |
+| 洛阳开场（level 26） | ~52–55 | 粒子上限 `max=150` 生效（日志可见 `[ps] clamped` 行） |
 
-The optimization reasoning and A/B evidence for every knob live in
-`docs/PERFORMANCE-TUNING.md`.
+每项开关的优化依据与 A/B 实测证据详见 [docs/PERFORMANCE-TUNING.md](../../docs/PERFORMANCE-TUNING.md)。
 
-## 6. Troubleshooting / fallbacks
+## 6. 故障排查与回退方案
 
-- **Black screen, audio only** — the GL negotiation failed; check the
-  `egl_shim:` lines in `u4exec.txt`. Try `U4_GLVER=2`, then
-  `U4_NO_FORCE_GLES=1`.
-- **Boot hangs after the splash** — set `[mono] www_force_done = 1`
-  (default on) and check `[ICALL] takeover` lines exist in the log.
-- **Buttons do nothing** — the gamepad core logs `[EVDEV] ...` at boot;
-  no line means no evdev device matched (name must contain
-  joypad/gamepad/retrogame and expose ABS_X/ABS_Y).
-- **Slow scene loads** — add the AOT images and/or the SquashFS data
-  image (step 3); both degrade gracefully when missing.
-- **Everything else** — `docs/PORTING-GUIDE.md` walks the full
-  bring-up; `docs/CONFIG-REFERENCE.md` lists every knob.
+- **黑屏有声音** — GL 上下文协商失败；查看 `u4exec.txt` 中的 `egl_shim:` 日志。依次尝试 `U4_GLVER=2`，再试 `U4_NO_FORCE_GLES=1`。
+- **开屏后启动卡死** — 确认 `[mono] www_force_done = 1`（默认开启），并检查日志中是否出现 `[ICALL] takeover` 行。
+- **按键无响应** — 手柄核心在启动时会输出 `[EVDEV] ...`；若无该日志说明未匹配到 evdev 设备（设备名须包含 `joypad`/`gamepad`/`retrogame` 并具备 `ABS_X`/`ABS_Y` 轴）。
+- **场景加载慢** — 补齐 AOT 镜像和/或 SquashFS 数据镜像（第 3 步）；两者缺失时均会平滑降级。
+- **其他问题** — 完整引导排查见 [docs/PORTING-GUIDE.md](../../docs/PORTING-GUIDE.md)，全部配置项列表见 [docs/CONFIG-REFERENCE.md](../../docs/CONFIG-REFERENCE.md)。
 
-## 7. Repository boundaries
+## 7. 仓库边界
 
-Everything game-specific is in this directory. The runtime
-(`runtime/`) is game-agnostic by construction and enforced by
-`make audit`. To port a DIFFERENT Unity 4.x game, start from
-`runtime/plugin_default.c` and your own `game.ini` — see
-`docs/PORTING-GUIDE.md`.
+所有游戏特定代码均收拢于本目录。运行时（`runtime/`）在设计上完全游戏无关，并由 `make audit` 强制守护。若要移植**另一款** Unity 4.x 游戏，请从 `runtime/plugin_default.c` 与你自己的 `game.ini` 起步——详见 [docs/PORTING-GUIDE.md](../../docs/PORTING-GUIDE.md)。

@@ -1,15 +1,15 @@
-# tools -- offline porting helpers
+**简体中文** | [English](README.en.md)
 
-All tools are read-only with respect to the game's files (except where a
-tool explicitly writes a NEW derived file next to the game copy you own).
+# tools — 离线移植辅助工具
 
-| Tool | Purpose |
+所有工具对原始游戏文件均为只读操作（除非某工具明确声明会在你自备的游戏副本旁生成**新的**派生文件）。
+
+| 工具 | 用途 |
 |---|---|
-| `il_audit.py` | Read-only .NET IL audit of the game's `Assembly-CSharp.dll`: every OnRenderImage implementor, every quality/framerate/camera icall call site, full-IL dumps. Answers "what should the loader disable, and is flipping X safe?" Needs `dnfile` + `dncil` (`pip install dnfile dncil`). |
-| `enable_threaded_rendering.py` | Patches the game's `mainData` to enable Unity's multithreaded rendering (`gfx-jobs` -> `unity_GfxJobs` worker path). Run on YOUR OWN extracted copy before packaging; keep a backup. |
-| `convert_texture.py` | Repacks UI textures the device GPU cannot sample efficiently (e.g. RGBA4444 atlases) using UnityPy + etcpak. Operates on your own extracted assets. |
-| `sqsh_pack_verify.sh` | Device-side verification template for a SquashFS-packed `assets/bin/Data` image: full file-list + per-file sha256 diff against the loose directory, so a read-only mount is provably identical to the loose files before you swap it in. Fill in the expected hashes/count for your build. |
-| `audit.sh` | Publish-leak scan for THIS repository (`make audit`). Fails on forbidden binaries, game identifiers in `runtime/`, private hosts/paths. Must pass with 0 findings before pushing. |
+| `il_audit.py` | 对游戏的 `Assembly-CSharp.dll` 执行只读 .NET IL 审计：列出全部 `OnRenderImage` 实现类、所有画质/帧率/相机 icall 调用点及完整 IL 反汇编，用来回答“加载器该禁用哪些特效、改动某项是否安全”。需要 `dnfile` + `dncil`（`pip install dnfile dncil`）。 |
+| `enable_threaded_rendering.py` | 修补游戏的 `mainData` 以开启 Unity 多线程渲染（`gfx-jobs` -> `unity_GfxJobs` 工作线程路径）。请在**你自己提取的副本**上运行并保留备份。 |
+| `convert_texture.py` | 使用 `UnityPy` + `etcpak` 重打包设备 GPU 无法高效采样的 UI 纹理（如 RGBA4444 图集）。仅作用于你自备的提取资产。 |
+| `sqsh_pack_verify.sh` | 针对 SquashFS 打包的 `assets/bin/Data` 镜像的设备端校验模板：将镜像与松散目录做完整文件列表及逐文件 sha256 比对，确保在替换前只读挂载与松散文件严格一致。使用前请填入你本次构建的预期哈希与文件数。 |
+| `audit.sh` | 本仓库的发布防泄漏扫描脚本（`make audit`）。若检出禁止的二进制文件、`runtime/` 中混入游戏标识符或私网主机/个人路径，则直接失败。推送前必须 0 告警通过。 |
 
-`examples/xkfyz/patches/` carries the game-specific patch tooling
-(AOT dialog-lookup accelerator); see its README.
+游戏特定的补丁工具（AOT 对话查找加速器）位于 `examples/xkfyz/patches/`，详见 [examples/xkfyz/patches/README.md](../examples/xkfyz/patches/README.md)。

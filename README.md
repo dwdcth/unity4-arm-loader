@@ -1,102 +1,72 @@
+**简体中文** | [English](README.en.md)
+
 # unity4-arm-loader
 
-Run **Unity 4.x / ARM32 (`armeabi-v7a`) Android games natively** on
-Linux ARM handhelds — RK3566 / Mali-G52 (Panfrost) / ROCKNIX class
-hardware with ~1 GB RAM — as a lightweight C `so-loader` runtime plus a
-complete, asset-free game porting example (《侠客风云传》, Tale of Wuxia)
-that plays at 50–60 FPS with full gamepad control.
+在 Linux ARM 掌机（RK3566 / Mali-G52 (Panfrost) / ROCKNIX 等约 1 GB 内存设备）上**原生运行 Unity 4.x / ARM32 (`armeabi-v7a`) 安卓游戏**的轻量 C `so-loader` 运行时，并附带一个完整、零游戏资产的移植示例（《侠客风云传》，实测 50–60 FPS，支持完整手柄操控）。
 
-No Android, no container, no emulation: the game's own `libmono.so →
-libunity.so → libmain.so` chain is loaded into RWX arenas, its
-Bionic/Android/JNI expectations are satisfied by shim layers, SDL2
-provides window/audio/input, and the host GLES2 driver renders.
+无需 Android、无需容器、无需模拟：加载器将游戏自身的 `libmono.so → libunity.so → libmain.so` 调用链直接载入 RWX 内存区域，由 shim 兼容层满足其 Bionic / Android / JNI 依赖，通过 SDL2 提供窗口、音频与输入，并由宿主机的 GLES2 驱动直接渲染。
 
-**中文用户**：本项目是在 Linux ARM 掌机（RK3566 / ROCKNIX，如 Powkiddy
-X35S）上原生运行 Unity 4.x ARM32 安卓游戏的轻量 C 运行时。`examples/xkfyz/`
-提供了一个完整、零游戏资产的《侠客风云传》移植示例（自备正版 APK，实测
-50–60 FPS）。文档见 `docs/`，示例教程见 `examples/xkfyz/README.md`。
-
-## How it works (30 seconds)
+## 工作原理（30 秒速览）
 
 ```
-game plugin (per game, e.g. examples/xkfyz)   ← all game-specific logic
+game plugin (per game, e.g. examples/xkfyz)   ← 所有游戏特定逻辑
         ▲ u4_plugin_t (weak-symbol override)
-runtime/unity    engine driver: icall capture, virtual input, render
-                loop, per-level optimization passes
-runtime/platform EGL→SDL2 GLES2, OpenSL/FMOD→SDL2 audio, evdev pads,
-                fake ANativeActivity/NDK surface, GL hooks
-runtime/core     ELF32 ARM loader, Bionic↔glibc ABI bridges
-runtime/config   game.ini (INI + U4_* env overrides)
+runtime/unity    引擎驱动：icall 拦截、虚拟输入、渲染循环、分关卡优化通道
+runtime/platform EGL→SDL2 GLES2、OpenSL/FMOD→SDL2 音频、evdev 手柄、
+                伪造 ANativeActivity/NDK surface、GL hooks
+runtime/core     ELF32 ARM 加载器、Bionic↔glibc ABI 桥接层
+runtime/config   game.ini（INI 配置 + U4_* 环境变量覆盖）
 ```
 
-See **docs/ARCHITECTURE.md** for the full story (boot sequence, the six
-UnityEngine.Input icalls we serve from a per-frame frozen gamepad state,
-the softfp/pthread/setjmp ABI bridges, and the config-driven
-optimization passes).
+完整原理见 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**（启动流程、基于逐帧冻结手柄状态接管的六个 `UnityEngine.Input` icall、`softfp`/`pthread`/`setjmp` ABI 桥接层，以及配置驱动的优化通道）。
 
-## Repository layout
+## 仓库目录结构
 
-| Path | Contents |
+| 路径 | 内容 |
 |---|---|
-| `runtime/` | the game-agnostic runtime (enforced by `make audit`) |
-| `examples/xkfyz/` | complete Tale of Wuxia port: plugin, game.ini, launcher, AOT dialog patch, player guide |
-| `tools/` | offline porting helpers: IL audit, threaded-rendering patcher, texture repacker, SquashFS verifier, publish audit |
-| `tests/` | host unit tests (`make test`) |
-| `docs/` | architecture, porting guide, performance tuning, config reference |
+| `runtime/` | 游戏无关的通用运行时（由 `make audit` 强制校验） |
+| [`examples/xkfyz/`](examples/xkfyz/README.md) | 完整的《侠客风云传》移植示例：游戏插件、`game.ini`、启动脚本、AOT 对话加速补丁与玩家指南 |
+| [`tools/`](tools/README.md) | 离线移植辅助工具：IL 静态审计、多线程渲染补丁、纹理重打包、SquashFS 校验、发布合规审计 |
+| `tests/` | 宿主机单元测试（`make test`） |
+| `docs/` | [架构文档](docs/ARCHITECTURE.md)、[移植指南](docs/PORTING-GUIDE.md)、[性能调优](docs/PERFORMANCE-TUNING.md)、[配置参考](docs/CONFIG-REFERENCE.md) |
 
-## Quick start
+## 快速开始
 
 ```sh
-# 1. target runtime libs from the device (once)
+# 1. 从目标设备拉取 32 位运行时动态库（仅需一次）
 scp DEVICE:/usr/lib32/{libSDL2*,libGLESv2*,libEGL*,libz*,libgcc_s*} lib/
 
-# 2. build
-make generic          # universal loader -> build/u4loader
-make example-xkfyz    # + game plugin   -> build/xkfyz_loader
-make test             # host unit tests
-make audit            # publish-leak scan (must be 0 findings)
+# 2. 编译与校验
+make generic          # 通用加载器     -> build/u4loader
+make example-xkfyz    # 附带游戏插件   -> build/xkfyz_loader
+make test             # 宿主机单元测试
+make audit            # 发布防泄漏审计（必须 0 告警）
 
-# 3. package your own Tale of Wuxia APK into a SquashFS handheld directory
+# 3. 将你自备的正版《侠客风云传》APK 一键打包为掌机 SquashFS 目录
 ./examples/xkfyz/pack_from_apk.sh /path/to/your.apk ./game-dist
 ```
 
-Copy `./game-dist/` to your handheld and run `./launch.sh` (automatically
-mounts `data.sqsh` in a private namespace, or falls back to loose `assets/`).
-Full setup instructions live in `examples/xkfyz/README.md`; porting a
-different game: `docs/PORTING-GUIDE.md`.
+将 `./game-dist/` 复制到掌机并运行 `./launch.sh`（自动在私有挂载命名空间内只读挂载 `data.sqsh`，若无镜像则自动回退到松散的 `assets/` 目录）。完整安装说明见 [examples/xkfyz/README.md](examples/xkfyz/README.md)；若要移植其他游戏，请阅读 [docs/PORTING-GUIDE.md](docs/PORTING-GUIDE.md)。
 
-## Measured performance (Powkiddy X35S, 640×480, defaults)
+## 实测性能（Powkiddy X35S，640×480，默认配置）
 
-| Scene | FPS |
+| 场景 | FPS |
 |---|---|
-| Main menu | ~59 |
-| Homestead bedroom | ~59.6 |
-| Town outdoors (M0005) | ~52–55 |
-| Battle / opening (level 26) | ~52–55 |
+| 主菜单 | ~59 |
+| 逍遥谷居室 | ~59.6 |
+| 城镇室外（M0005） | ~52–55 |
+| 战斗 / 开场（level 26） | ~52–55 |
 
-How each number was earned (and which "obvious" optimizations measured
-as null or negative): `docs/PERFORMANCE-TUNING.md`.
+每项帧率提升的来源（以及哪些“看似显然”的优化实测无效甚至负优化）详见 [docs/PERFORMANCE-TUNING.md](docs/PERFORMANCE-TUNING.md)。
 
-## Supported platforms
+## 支持平台
 
-- **Target**: Linux armhf (glibc ≥ 2.31; developed against ROCKNIX
-  glibc 2.40), SDL2, GLES2/EGL (Mali Panfrost verified; the EGL shim
-  negotiates ES2→ES3 and rejects desktop-GL contexts), evdev gamepads.
-- **Build host**: anything `zig cc -target arm-linux-gnueabihf` runs
-  on (macOS/Linux). Host unit tests run anywhere with a C compiler.
-- **Games**: Unity 4.x Mono armeabi-v7a NativeActivity titles
-  (developed against Unity 4.7.2f1). The Unity 4.7-specific offsets are
-  isolated and documented in the porting guide.
+- **目标设备**：Linux armhf（glibc ≥ 2.31；基于 ROCKNIX glibc 2.40 开发验证）、SDL2、GLES2/EGL（已验证 Mali Panfrost；EGL shim 会自动协商 ES2→ES3 并拒绝桌面 OpenGL 上下文）、evdev 手柄。
+- **构建宿主机**：支持 `zig cc -target arm-linux-gnueabihf` 的任意系统（macOS / Linux）。宿主机单元测试只需标准 C 编译器即可运行。
+- **目标游戏**：Unity 4.x Mono `armeabi-v7a` NativeActivity 游戏（基于 Unity 4.7.2f1 开发）。Unity 4.7 特有偏移量已隔离并在移植指南中单独说明。
 
-## Licensing & attribution
+## 许可证与致谢
 
-GPL-3.0-or-later — see `LICENSE`. This project builds on the NextOS
-sonic4ep2 so-loader framework (GPL-3, Krosu777/NextOS), the
-syberia_arm64/lswtcs_arm64 fake-JNI approach (mtojek, Apache-2.0) and
-the max_arm64 `so_util` lineage (Jaakko Lukkari / fgsfds / Andy
-Nguyen); see `NOTICE` for the full lineage and `THIRD-PARTY-NOTICES.md`
-for the bundled cross-compilation headers (SDL2, GLES2/KHR, zlib).
+本项目采用 GPL-3.0-or-later 许可证，详见 [LICENSE](LICENSE)。项目构建在 NextOS sonic4ep2 so-loader 框架（GPL-3，Krosu777/NextOS）、syberia_arm64/lswtcs_arm64 fake-JNI 方案（mtojek，Apache-2.0）以及 max_arm64 `so_util` 谱系（Jaakko Lukkari / fgsfds / Andy Nguyen）之上；完整谱系见 [NOTICE](NOTICE)，随附交叉编译头文件（SDL2、GLES2/KHR、zlib）的许可声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
-**No commercial game assets** are included: no APKs, DLLs, saves or
-artwork. Every game name that appears in the example exists solely as
-interoperability information; users port games they legally own.
+**本仓库不包含任何商业游戏资产**：无 APK、DLL、存档或美术素材。示例目录中出现的游戏名称仅作互操作性说明；用户须使用自己合法拥有的游戏副本进行移植。
